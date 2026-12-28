@@ -1,0 +1,33 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Build EmpathyMAS article",
+      "type": "process",
+      "command": "${env:HOME}/Library/TeXLive/2025/bin/universal-darwin/latexmk",
+      "args": [
+        "-pdf",
+        "-interaction=nonstopmode",
+        "-halt-on-error",
+        "-outdir=.latex-build",
+        "naacl27_empathy_mas_13_10.tex"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}/tex/tex_article",
+        "env": {
+          "PATH": "${env:HOME}/Library/TeXLive/2025/bin/universal-darwin:${env:PATH}",
+          "LC_ALL": "C"
+        }
+      },
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      },
+      "problemMatcher": [],
+      "presentation": {
+        "reveal": "always",
+        "revealProblems": "onProblem"
+      }
+    }
+  ]
+}

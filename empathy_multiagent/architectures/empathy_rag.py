@@ -52,7 +52,7 @@ EXAMPLES of real empathetic Listener responses for similar situations:
 
 Now provide your response for the NEW dialogue below.
 Rules:
-- 1-3 sentences, natural and conversational
+- Maximum 15 words, natural and conversational
 - Recognize and acknowledge the Speaker's feelings genuinely
 - Follow the patterns above but do NOT copy examples verbatim
 - No emoji
