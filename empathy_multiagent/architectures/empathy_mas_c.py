@@ -1,7 +1,7 @@
 # architectures/empathy_mas_c.py
 # Архитектура EmpathyMAS-C v2
 #
-# Pipeline (5 LLM-вызовов, фиксировано):
+# Full pipeline (5 LLM-вызовов):
 #   Dialogue
 #     → [1. Emotion Agent]       LLM-вызов 1
 #     → [2. FAISS Retriever]     локальный, ~5ms
@@ -12,6 +12,7 @@
 #     → Response
 
 import asyncio
+from experiments.prompts import planner_prompt, generator_prompt
 from architectures.empathy_chain import EMOTION_SYSTEM
 
 _TASK_CONTEXT = (
@@ -146,7 +147,8 @@ def _format_examples(retrieved: list) -> dict[str, str]:
 
 # ── Main pipeline ─────────────────────────────────────────────────────────────
 
-async def empathy_mas_c(dialogue_context: str, llm, retriever, top_k: int) -> dict:
+async def empathy_mas_c(dialogue_context: str, llm, retriever, top_k: int, *,
+                        examples=None, planner=True, selector=True) -> dict:
     # ── 1. Emotion Agent (LLM-вызов 1) ───────────────────────────────────────
     emotion_data = await llm.generate_json(
         EMOTION_SYSTEM,
@@ -155,21 +157,30 @@ async def empathy_mas_c(dialogue_context: str, llm, retriever, top_k: int) -> di
     )
     if isinstance(emotion_data, list):
         emotion_data = emotion_data[0] if emotion_data else {}
+    if examples is not None and not emotion_data.get("emotion"):
+        raise ValueError("Missing predicted emotion in controlled run")
     emotion = emotion_data.get("emotion", "sad")
 
     # ── 2. Retriever (локальный) ──────────────────────────────────────────────
-    retrieved = retriever.retrieve(dialogue_context, emotion=emotion, top_k=top_k)
-    retrieved = _fill_retrieved(retrieved, emotion, top_k=top_k)
+    if examples is None:
+        retrieved = retriever.retrieve(dialogue_context, emotion=emotion, top_k=top_k)
+        retrieved = _fill_retrieved(retrieved, emotion, top_k=top_k)
+    else:
+        retrieved = examples(emotion)
     ex = _format_examples(retrieved)
 
     # ── 3. Planner (LLM-вызов 2) ─────────────────────────────────────────────
-    plan = await llm.generate_json(
-        PLANNER_SYSTEM.format(emotion=emotion, **ex),
-        f"Current dialogue:\n{dialogue_context}",
-        max_tokens=256,
-    )
-    if isinstance(plan, list):
-        plan = plan[0] if plan else {}
+    if planner:
+        plan = await llm.generate_json(
+            planner_prompt(PLANNER_SYSTEM, retrieved).format(emotion=emotion, **ex),
+            f"Current dialogue:\n{dialogue_context}",
+            max_tokens=256,
+        )
+        if isinstance(plan, list):
+            plan = plan[0] if plan else {}
+
+    else:
+        plan = {}
 
     strategy = plan.get("strategy", "emotional_validation")
     tone = plan.get("tone", "warm")
@@ -186,13 +197,13 @@ async def empathy_mas_c(dialogue_context: str, llm, retriever, top_k: int) -> di
     # ── 4. Generators параллельно (LLM-вызовы 3 и 4) ─────────────────────────
     response_comfort, response_explore = await asyncio.gather(
         llm.generate(
-            COMFORT_SYSTEM.format(**generator_kwargs),
+            generator_prompt(COMFORT_SYSTEM, retrieved, planner).format(**generator_kwargs),
             f"Dialogue:\n{dialogue_context}",
             temperature=0.1,
             max_tokens=128,
         ),
         llm.generate(
-            EXPLORE_SYSTEM.format(**generator_kwargs),
+            generator_prompt(EXPLORE_SYSTEM, retrieved, planner).format(**generator_kwargs),
             f"Dialogue:\n{dialogue_context}",
             temperature=0.1,
             max_tokens=128,
@@ -200,19 +211,23 @@ async def empathy_mas_c(dialogue_context: str, llm, retriever, top_k: int) -> di
     )
 
     # ── 5. Selector (LLM-вызов 5) ─────────────────────────────────────────────
-    selector_data = await llm.generate_json(
-        SELECTOR_SYSTEM.format(
-            emotion=emotion,
-            response_a=response_comfort,
-            response_b=response_explore,
-        ),
-        f"Dialogue context:\n{dialogue_context}",
-        max_tokens=128,
-    )
-    if isinstance(selector_data, list):
-        selector_data = selector_data[0] if selector_data else {}
-    if not isinstance(selector_data, dict):
-        selector_data = {}
+    if selector:
+        selector_data = await llm.generate_json(
+            SELECTOR_SYSTEM.format(
+                emotion=emotion,
+                response_a=response_comfort,
+                response_b=response_explore,
+            ),
+            f"Dialogue context:\n{dialogue_context}",
+            max_tokens=128,
+        )
+        if isinstance(selector_data, list):
+            selector_data = selector_data[0] if selector_data else {}
+        if not isinstance(selector_data, dict):
+            selector_data = {}
+
+    else:
+        selector_data = {"selected": "A"}
 
     selected = selector_data.get("selected")
     selected_key = selected.strip().upper() if isinstance(selected, str) else None
@@ -234,7 +249,7 @@ async def empathy_mas_c(dialogue_context: str, llm, retriever, top_k: int) -> di
         "response_comfort": response_comfort,
         "response_explore": response_explore,
         "selector": selector_data,
-        "selector_version": SELECTOR_VERSION,
+        "selector_version": SELECTOR_VERSION if selector else None,
         "selector_refined": bool(refined) and refined != base_response.strip(),
         "selected_generator": selected_generator,
         "retrieved_examples": [
@@ -246,5 +261,5 @@ async def empathy_mas_c(dialogue_context: str, llm, retriever, top_k: int) -> di
             }
             for r in retrieved
         ],
-        "llm_calls": 5,
+        "llm_calls": 3 + int(planner) + int(selector),
     }

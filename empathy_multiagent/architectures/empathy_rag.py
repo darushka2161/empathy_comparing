@@ -121,16 +121,19 @@ class EmpathyRetriever:
             self.emotion_indices[emotion] = (index, examples)
 
     def retrieve(self, query_context: str, emotion: str, top_k: int = 3) -> list:
-        import faiss
-
         emotion = emotion.lower().strip()
         if emotion not in self.emotion_indices:
             return self._fallback_retrieve(query_context, top_k)
+        return self.search_shard(self.encode_query(query_context), emotion, top_k)
 
-        index, examples = self.emotion_indices[emotion]
-        query_emb = self.encoder.encode([query_context])
-        query_emb = np.array(query_emb, dtype="float32")
+    def encode_query(self, query_context):
+        import faiss
+        query_emb = np.array(self.encoder.encode([query_context]), dtype="float32")
         faiss.normalize_L2(query_emb)
+        return query_emb
+
+    def search_shard(self, query_emb, emotion, top_k):
+        index, examples = self.emotion_indices[emotion]
         scores, indices = index.search(query_emb, min(top_k, index.ntotal))
 
         results = []

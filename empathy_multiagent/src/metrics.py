@@ -40,9 +40,9 @@ def compute_rouge(hypotheses: list, references: list) -> dict:
 
 # --- BERTScore (не умножаем на 100) ---
 
-def compute_bertscore(hypotheses: list, references: list) -> dict:
+def bert_values(hypotheses, references):
     from bert_score import score as bscore
-    P, R, F1 = bscore(
+    return bscore(
         hypotheses,
         references,
         lang="en",
@@ -52,6 +52,10 @@ def compute_bertscore(hypotheses: list, references: list) -> dict:
         rescale_with_baseline=False,
         verbose=False,
     )
+
+
+def compute_bertscore(hypotheses: list, references: list) -> dict:
+    P, R, F1 = bert_values(hypotheses, references)
     return {
         "BERTScore-P": round(P.mean().item(), 6),
         "BERTScore-R": round(R.mean().item(), 6),

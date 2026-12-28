@@ -27,6 +27,7 @@ class LLMFactory:
         self.max_rpm = self.cfg.get("max_rpm", 120)
         self._last_call_time = 0.0
         self._call_count = 0
+        self.trace = None
         self._rate_lock = asyncio.Lock()
 
     async def _rate_limit(self):
@@ -75,6 +76,11 @@ class LLMFactory:
                         "chat_template_kwargs": {"enable_thinking": False}
                     }
                 response = await self._client.chat.completions.create(**create_kwargs)
+                if self.trace is not None:
+                    self.trace.append({
+                        **create_kwargs,
+                        "usage": response.usage.model_dump() if response.usage else None,
+                    })
                 text = response.choices[0].message.content.strip()
                 # Убираем блоки <think>...</think> (Qwen-3 и др.)
                 if "<think>" in text and "</think>" in text:
