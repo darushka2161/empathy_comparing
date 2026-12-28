@@ -6,6 +6,7 @@ os.environ["OMP_NUM_THREADS"] = "1"
 import asyncio
 import argparse
 import json
+from functools import partial
 import time
 from pathlib import Path
 
@@ -21,7 +22,7 @@ from architectures.empathy_chain import empathy_chain
 from architectures.empathy_debate import empathy_debate
 from architectures.empathy_loop import empathy_loop
 from architectures.empathy_rag import EmpathyRetriever, empathy_rag
-from architectures.empathy_mas_c import empathy_mas_c
+from architectures.empathy_mas_c import SELECTOR_VERSION, empathy_mas_c
 from architectures.empathy_trace import empathy_trace
 from architectures.empathy_insideout import empathy_insideout
 from architectures.chain_of_empathy import chain_of_empathy
@@ -84,12 +85,21 @@ def compute_mas_c_metrics(results: list) -> dict:
     return metrics
 
 
-async def empathy_rag_wrapper(dialogue_context: str, llm) -> dict:
-    return await empathy_rag(dialogue_context, llm, get_retriever(), top_k=2)
+# Retrieval depths selected on validation, as reported in Appendix A.
+VALIDATION_TOP_K = {
+    "llama-3.1-8b-local": 10,
+    "mistral-small-3.2": 7,
+    "qwen3-32b-local": 2,
+}
+CONFIGURABLE_RETRIEVAL_ARCHITECTURES = {"empathy_rag", "empathy_mas_c"}
 
 
-async def empathy_mas_c_wrapper(dialogue_context: str, llm) -> dict:
-    return await empathy_mas_c(dialogue_context, llm, get_retriever())
+async def empathy_rag_wrapper(dialogue_context: str, llm, *, top_k: int) -> dict:
+    return await empathy_rag(dialogue_context, llm, get_retriever(), top_k=top_k)
+
+
+async def empathy_mas_c_wrapper(dialogue_context: str, llm, *, top_k: int) -> dict:
+    return await empathy_mas_c(dialogue_context, llm, get_retriever(), top_k=top_k)
 
 
 async def empathy_trace_wrapper(dialogue_context: str, llm) -> dict:
@@ -136,29 +146,46 @@ async def run_experiment(
     arch_name: str,
     limit: int = None,
     skip_bertscore: bool = False,
+    top_k: int | None = None,
 ):
     """Полный эксперимент: модель × архитектура."""
+    if top_k is not None and (arch_name not in CONFIGURABLE_RETRIEVAL_ARCHITECTURES or top_k < 1):
+        raise ValueError("top_k must be positive and is supported for empathy_rag and empathy_mas_c")
+
     llm = LLMFactory(model_key)
     arch_fn = ARCHITECTURES[arch_name]
+    effective_top_k = top_k
+    if arch_name in CONFIGURABLE_RETRIEVAL_ARCHITECTURES and effective_top_k is None:
+        effective_top_k = VALIDATION_TOP_K[model_key]
+    run_settings = {"checkpoint": llm.model}
+    if effective_top_k is not None:
+        arch_fn = partial(arch_fn, top_k=effective_top_k)
+        run_settings["top_k"] = effective_top_k
+    if arch_name == "empathy_mas_c":
+        run_settings["selector_version"] = SELECTOR_VERSION
     examples = prepare_examples("test", limit)
 
     out_dir = Path("outputs")
     out_dir.mkdir(exist_ok=True)
-    out_path = out_dir / f"{model_key}_{arch_name}.json"
+    suffix = f"_k{effective_top_k}" if effective_top_k is not None else ""
+    if arch_name == "empathy_mas_c":
+        suffix += f"_{SELECTOR_VERSION}"
+    out_path = out_dir / f"{model_key}_{arch_name}{suffix}.json"
 
     # Загружаем уже обработанные примеры (resume после обрыва)
     results = []
     done_ids: set = set()
+    requested_ids = {example['conv_id'] for example in examples}
     if out_path.exists():
         try:
             with open(out_path, encoding="utf-8") as f:
                 existing = json.load(f)
-            if existing.get("partial"):
+            if existing.get("partial") and existing.get("run_settings", run_settings if effective_top_k is None else None) == run_settings:
                 all_prev = existing.get("results", [])
                 # Берём только успешные — ошибки будут ретраиться
-                results = [r for r in all_prev if not r.get("error")]
+                results = [r for r in all_prev if r["conv_id"] in requested_ids and not r.get("error")]
                 done_ids = {r["conv_id"] for r in results}
-                errors_prev = len(all_prev) - len(results)
+                errors_prev = sum(1 for r in all_prev if r["conv_id"] in requested_ids and r.get("error"))
                 print(f"Resuming: {len(done_ids)} done, {errors_prev} errors will be retried, from {out_path.name}")
         except Exception:
             pass
@@ -167,6 +194,8 @@ async def run_experiment(
     print(f"Model:        {llm.info}")
     print(f"Architecture: {arch_name}")
     print(f"Examples:     {len(examples)}")
+    if effective_top_k is not None:
+        print(f"Retrieval k:  {effective_top_k}")
     if skip_bertscore:
         print("BERTScore:    SKIPPED (--no-bertscore flag)")
     print(f"{'=' * 60}\n")
@@ -190,7 +219,7 @@ async def run_experiment(
         # Сохраняем после каждого примера
         with open(out_path, "w", encoding="utf-8") as f:
             json.dump({"model": model_key, "architecture": arch_name,
-                       "partial": True, "results": results}, f, ensure_ascii=False)
+                       "partial": True, "run_settings": run_settings, "results": results}, f, ensure_ascii=False)
 
     # Метрики
     hypotheses = [r["generated_response"] for r in results if r.get("generated_response")]
@@ -239,6 +268,7 @@ async def run_experiment(
     output = {
         "model": model_key,
         "model_info": llm.info,
+        "run_settings": run_settings,
         "architecture": arch_name,
         "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S"),
         "num_examples": len(examples),
@@ -290,7 +320,21 @@ if __name__ == "__main__":
         default=False,
         help="Skip BERTScore computation (useful if no GPU or for fast debug runs).",
     )
+    retrieval = parser.add_mutually_exclusive_group()
+    retrieval.add_argument("--top-k", type=int, help="Override the model-specific retrieval depth for EmpathyRAG or EmpathyMAS.")
+    retrieval.add_argument(
+        "--validation-top-k",
+        action="store_true",
+        help="Explicitly use the default validation depths: LLaMA=10, Mistral=7, Qwen=2.",
+    )
     args = parser.parse_args()
+    top_k = args.top_k
+    if args.validation_top_k:
+        if args.model not in VALIDATION_TOP_K:
+            parser.error("--validation-top-k requires a model in the reported preset")
+        top_k = VALIDATION_TOP_K[args.model]
+    if top_k is not None and (args.arch not in CONFIGURABLE_RETRIEVAL_ARCHITECTURES or top_k < 1):
+        parser.error("Retrieval depth must be positive and is supported for empathy_rag and empathy_mas_c.")
 
     asyncio.run(
         run_experiment(
@@ -298,5 +342,6 @@ if __name__ == "__main__":
             arch_name=args.arch,
             limit=args.limit,
             skip_bertscore=args.no_bertscore,
+            top_k=top_k,
         )
     )

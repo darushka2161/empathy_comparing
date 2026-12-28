@@ -15,7 +15,7 @@ from transformers import AutoModelForSeq2SeqLM, AutoTokenizer
 # ── Конфигурация COMET ────────────────────────────────────────────────────────
 # HuggingFace model ID для COMET-ATOMIC-2020-BART.
 # Альтернатива: укажи локальный путь к папке с весами.
-COMET_MODEL_PATH = "mismayil/comet-atomic-2020-bart"
+COMET_MODEL_PATH = "mismayil/comet-bart-ai2"
 
 _RELATIONS  = ["xIntent", "xNeed", "xWant", "xEffect", "xReact"]
 _REL_LABELS = ["x_intent", "x_need",  "x_want",  "x_effect", "x_react"]

@@ -29,12 +29,7 @@ PLANNER_SYSTEM = (
     "You are an empathetic dialogue planner. "
     "The speaker is feeling {emotion}.\n\n"
     "EXAMPLES OF GOOD EMPATHETIC RESPONSES IN SIMILAR SITUATIONS:\n"
-    "1. Context: {ex1_context}\n"
-    "   Response: \"{ex1_response}\"\n\n"
-    "2. Context: {ex2_context}\n"
-    "   Response: \"{ex2_response}\"\n\n"
-    "3. Context: {ex3_context}\n"
-    "   Response: \"{ex3_response}\"\n\n"
+    "{context_examples}"
     "Create a response plan for the current dialogue. "
     "Respond ONLY with JSON:\n"
     '{{"strategy": "emotional_validation/reflective_listening/gentle_advice/'
@@ -54,9 +49,7 @@ COMFORT_SYSTEM = (
     "PLAN: Strategy: {strategy}, Tone: {tone}\n"
     "Points: {key_points}. Avoid: {avoid}\n\n"
     "REFERENCE EXAMPLES (match their style AND LENGTH):\n"
-    "1. \"{ex1_response}\"\n"
-    "2. \"{ex2_response}\"\n"
-    "3. \"{ex3_response}\"\n\n"
+    "{response_examples}"
     "CRITICAL LENGTH RULE: Your response must be 1-2 sentences, maximum 15 words. "
     "The reference examples above are typically 8-15 words. Match their length. "
     "Do NOT write long paragraphs.\n\n"
@@ -77,9 +70,7 @@ EXPLORE_SYSTEM = (
     "PLAN: Strategy: {strategy}, Tone: {tone}\n"
     "Points: {key_points}. Avoid: {avoid}\n\n"
     "REFERENCE EXAMPLES (match their style AND LENGTH):\n"
-    "1. \"{ex1_response}\"\n"
-    "2. \"{ex2_response}\"\n"
-    "3. \"{ex3_response}\"\n\n"
+    "{response_examples}"
     "CRITICAL LENGTH RULE: Your response must be 1-2 sentences, maximum 15 words. "
     "The reference examples above are typically 8-15 words. Match their length. "
     "Do NOT write long paragraphs.\n\n"
@@ -93,6 +84,7 @@ EXPLORE_SYSTEM = (
 )
 
 # ── Selector ──────────────────────────────────────────────────────────────────
+SELECTOR_VERSION = "select_and_refine_v1"
 SELECTOR_SYSTEM = (
     "You are choosing the better empathetic response for a conversation. "
     "The speaker is feeling {emotion}.\n\n"
@@ -110,8 +102,13 @@ SELECTOR_SYSTEM = (
     "grateful, impressed, content, anticipating) — "
     "exploration-focused responses usually work better.\n"
     "  - For ambiguous or mild emotions — pick the more natural one.\n\n"
+    "Use the stronger response as the base. Keep it verbatim if it works on its own. "
+    "If the other response adds a specific acknowledgment or follow-up that fits the dialogue, "
+    "incorporate it without changing the base response's intent. "
+    "Do not add unsupported details or repeat the same idea.\n\n"
     "Respond ONLY with valid JSON:\n"
-    '{{"selected": "A or B", "reason": "one sentence explaining your choice"}}'
+    '{{"selected": "A or B", "reason": "one sentence explaining your choice", '
+    '"response": "final listener reply"}}'
 )
 
 
@@ -133,17 +130,23 @@ def _fill_retrieved(retrieved: list, emotion: str, top_k: int = 3) -> list:
     return retrieved
 
 
-def _format_examples(retrieved: list) -> dict:
-    result = {}
-    for i, ex in enumerate(retrieved[:3], 1):
-        result[f"ex{i}_context"] = _truncate_context(ex["context"])
-        result[f"ex{i}_response"] = ex["gold_response"]
-    return result
+def _format_examples(retrieved: list) -> dict[str, str]:
+    contexts = []
+    responses = []
+    for i, example in enumerate(retrieved, 1):
+        context = _truncate_context(example["context"])
+        response = example["gold_response"]
+        contexts.append(f'{i}. Context: {context}\n   Response: "{response}"\n\n')
+        responses.append(f'{i}. "{response}"\n')
+    return {
+        "context_examples": "".join(contexts),
+        "response_examples": "".join(responses) + "\n",
+    }
 
 
 # ── Main pipeline ─────────────────────────────────────────────────────────────
 
-async def empathy_mas_c(dialogue_context: str, llm, retriever) -> dict:
+async def empathy_mas_c(dialogue_context: str, llm, retriever, top_k: int) -> dict:
     # ── 1. Emotion Agent (LLM-вызов 1) ───────────────────────────────────────
     emotion_data = await llm.generate_json(
         EMOTION_SYSTEM,
@@ -155,8 +158,8 @@ async def empathy_mas_c(dialogue_context: str, llm, retriever) -> dict:
     emotion = emotion_data.get("emotion", "sad")
 
     # ── 2. Retriever (локальный) ──────────────────────────────────────────────
-    retrieved = retriever.retrieve(dialogue_context, emotion=emotion, top_k=3)
-    retrieved = _fill_retrieved(retrieved, emotion, top_k=3)
+    retrieved = retriever.retrieve(dialogue_context, emotion=emotion, top_k=top_k)
+    retrieved = _fill_retrieved(retrieved, emotion, top_k=top_k)
     ex = _format_examples(retrieved)
 
     # ── 3. Planner (LLM-вызов 2) ─────────────────────────────────────────────
@@ -208,10 +211,21 @@ async def empathy_mas_c(dialogue_context: str, llm, retriever) -> dict:
     )
     if isinstance(selector_data, list):
         selector_data = selector_data[0] if selector_data else {}
+    if not isinstance(selector_data, dict):
+        selector_data = {}
 
-    selected_key = selector_data.get("selected", "A").upper().strip()
-    selected_response = response_comfort if selected_key == "A" else response_explore
+    selected = selector_data.get("selected")
+    selected_key = selected.strip().upper() if isinstance(selected, str) else None
+    if selected_key not in ("A", "B"):
+        selected_key = "A" if response_comfort.strip() else "B"
+        refined = None
+    else:
+        refined = selector_data.get("response")
+
+    base_response = response_comfort if selected_key == "A" else response_explore
     selected_generator = "comfort" if selected_key == "A" else "explore"
+    refined = refined.strip() if isinstance(refined, str) else ""
+    selected_response = refined or base_response
 
     return {
         "response": selected_response,
@@ -220,6 +234,8 @@ async def empathy_mas_c(dialogue_context: str, llm, retriever) -> dict:
         "response_comfort": response_comfort,
         "response_explore": response_explore,
         "selector": selector_data,
+        "selector_version": SELECTOR_VERSION,
+        "selector_refined": bool(refined) and refined != base_response.strip(),
         "selected_generator": selected_generator,
         "retrieved_examples": [
             {
