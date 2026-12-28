@@ -201,7 +201,7 @@ class EmpathyRetriever:
         return obj
 
 
-async def empathy_rag(dialogue_context: str, llm, retriever: EmpathyRetriever, top_k: int = 7) -> dict:
+async def empathy_rag(dialogue_context: str, llm, retriever: EmpathyRetriever, top_k: int) -> dict:
     # AGENT 1: Emotion Classifier
     emotion_data = await llm.generate_json(
         EMOTION_SYSTEM,

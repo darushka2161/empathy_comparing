@@ -1,7 +1,5 @@
-# analysis/experiment_k_rag.py
-# K-ablation experiment for EmpathyRAG:
-# Tests k=1,2,3,4,5,7,10,15,20 retrieved examples on 20 fixed test dialogues
-# Usage: python analysis/experiment_k_rag.py --model qwen-3-32b [--no-bertscore]
+# EmpathyRAG retrieval-depth sweep defaults to validation. Use --split test
+# for the historical sensitivity analysis.
 
 import os
 os.environ["OMP_NUM_THREADS"] = "1"
@@ -27,7 +25,7 @@ from architectures.empathy_rag import EmpathyRetriever, empathy_rag
 
 
 K_VALUES = [1, 2, 3, 4, 5, 7, 10, 15, 20]
-N_EXAMPLES = 10
+DEFAULT_SPLIT = "valid"
 
 
 def get_retriever(cache_dir: str = "retriever_cache") -> EmpathyRetriever:
@@ -43,28 +41,51 @@ def get_retriever(cache_dir: str = "retriever_cache") -> EmpathyRetriever:
         return retriever
 
 
-async def run_k_experiment(model_key: str, skip_bertscore: bool = False, resume: bool = False):
+async def run_k_experiment(
+    model_key: str,
+    skip_bertscore: bool = False,
+    resume: bool = False,
+    *,
+    split: str = DEFAULT_SPLIT,
+    limit: int | None = None,
+):
+    if split not in ("valid", "test"):
+        raise ValueError("split must be valid or test")
+    if limit is not None and limit < 1:
+        raise ValueError("limit must be positive")
     os.chdir(_ROOT)
 
     llm = LLMFactory(model_key)
     retriever = get_retriever()
 
-    # Fix the same 20 test examples for all k values
-    test_examples = prepare_examples("test", N_EXAMPLES)
+    examples = prepare_examples(split, limit)
+    purpose = "validation comparison" if split == "valid" else "test sensitivity analysis"
+    run_settings = {
+        "split": split,
+        "purpose": purpose,
+        "checkpoint": llm.model,
+        "conv_ids": [ex["conv_id"] for ex in examples],
+        "skip_bertscore": skip_bertscore,
+    }
     print(f"\nModel: {model_key}")
-    print(f"Examples: {N_EXAMPLES} fixed test dialogues")
+    print(f"Purpose: {purpose}")
+    print(f"Examples: {len(examples)} fixed {split} dialogues")
     print(f"K values: {K_VALUES}")
     print(f"{'=' * 60}\n")
 
     out_dir = _ROOT / "outputs"
     out_dir.mkdir(exist_ok=True)
-    out_path = out_dir / f"{model_key}_rag_k_ablation.json"
+    sample = f"n{limit}" if limit is not None else "full"
+    output_name = f"{model_key}_rag_k_{split}_{sample}"
+    out_path = out_dir / f"{output_name}.json"
 
     # Load partial results if resuming
     all_k_results = {}
     if resume and out_path.exists():
         with open(out_path, "r", encoding="utf-8") as f:
             saved = json.load(f)
+        if saved.get("run_settings") != run_settings:
+            raise ValueError(f"Sweep settings differ from saved results in {out_path}")
         all_k_results = {int(k): v for k, v in saved.get("results_by_k", {}).items()}
         done_ks = [k for k in all_k_results if "metrics" in all_k_results[k]]
         if done_ks:
@@ -78,7 +99,7 @@ async def run_k_experiment(model_key: str, skip_bertscore: bool = False, resume:
 
         print(f"\n--- Running k={k} ---")
         results = []
-        for i, ex in enumerate(test_examples):
+        for i, ex in enumerate(examples):
             try:
                 start = time.time()
                 result = await empathy_rag(ex["context"], llm, retriever, top_k=k)
@@ -92,9 +113,9 @@ async def run_k_experiment(model_key: str, skip_bertscore: bool = False, resume:
                     "intermediate": {k2: v for k2, v in result.items() if k2 not in ("response", "llm_calls")},
                     "latency_ms": round(elapsed),
                 })
-                print(f"  [{i+1}/{N_EXAMPLES}] ok ({elapsed:.0f}ms)")
+                print(f"  [{i+1}/{len(examples)}] ok ({elapsed:.0f}ms)")
             except Exception as e:
-                print(f"  [{i+1}/{N_EXAMPLES}] ERROR: {e}")
+                print(f"  [{i+1}/{len(examples)}] ERROR: {e}")
                 results.append({
                     "conv_id": ex["conv_id"],
                     "emotion": ex["emotion"],
@@ -140,7 +161,8 @@ async def run_k_experiment(model_key: str, skip_bertscore: bool = False, resume:
         with open(out_path, "w", encoding="utf-8") as f:
             json.dump({
                 "model": model_key,
-                "n_examples": N_EXAMPLES,
+                "run_settings": run_settings,
+                "n_examples": len(examples),
                 "k_values": K_VALUES,
                 "results_by_k": {str(kk): v for kk, v in all_k_results.items()},
             }, f, ensure_ascii=False, indent=2)
@@ -150,7 +172,8 @@ async def run_k_experiment(model_key: str, skip_bertscore: bool = False, resume:
     with open(out_path, "w", encoding="utf-8") as f:
         json.dump({
             "model": model_key,
-            "n_examples": N_EXAMPLES,
+            "run_settings": run_settings,
+            "n_examples": len(examples),
             "k_values": K_VALUES,
             "results_by_k": {str(kk): v for kk, v in all_k_results.items()},
         }, f, ensure_ascii=False, indent=2)
@@ -161,7 +184,7 @@ async def run_k_experiment(model_key: str, skip_bertscore: bool = False, resume:
 
     # Save plot
     try:
-        save_k_plots(all_k_results, model_key, out_dir, skip_bertscore)
+        save_k_plots(all_k_results, output_name, out_dir, skip_bertscore)
     except Exception as e:
         print(f"Could not save plots: {e}")
 
@@ -195,7 +218,7 @@ def print_comparison_table(all_k_results: dict, skip_bertscore: bool):
     print("=" * len(header))
 
 
-def save_k_plots(all_k_results: dict, model_key: str, out_dir: Path, skip_bertscore: bool):
+def save_k_plots(all_k_results: dict, output_name: str, out_dir: Path, skip_bertscore: bool):
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -237,24 +260,36 @@ def save_k_plots(all_k_results: dict, model_key: str, out_dir: Path, skip_bertsc
     for j in range(i + 1, len(axes)):
         axes[j].set_visible(False)
 
-    fig.suptitle(f"EmpathyRAG K-Ablation — {model_key} ({N_EXAMPLES} examples)", fontsize=14, fontweight="bold")
+    fig.suptitle(f"EmpathyRAG retrieval-depth sweep — {output_name}", fontsize=14, fontweight="bold")
     plt.tight_layout()
 
     plots_dir = out_dir / "plots"
     plots_dir.mkdir(exist_ok=True)
-    plot_path = plots_dir / f"{model_key}_rag_k_ablation.png"
+    plot_path = plots_dir / f"{output_name}.png"
     plt.savefig(plot_path, dpi=150, bbox_inches="tight")
     plt.close()
     print(f"Plot saved to: {plot_path}")
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="K-ablation experiment for EmpathyRAG")
-    parser.add_argument("--model", default="qwen-3-32b", help="Model key from config.py")
+    parser = argparse.ArgumentParser(description="EmpathyRAG retrieval-depth validation comparison or test sensitivity analysis")
+    parser.add_argument("--model", default="qwen3-32b-local", help="Model key from config.py")
     parser.add_argument("--no-bertscore", action="store_true", default=False,
                         help="Skip BERTScore computation")
     parser.add_argument("--resume", action="store_true", default=False,
                         help="Resume from existing partial results (skip already completed k values)")
+    parser.add_argument("--split", choices=("valid", "test"), default=DEFAULT_SPLIT,
+                        help="Defaults to valid for validation. Use test for sensitivity analysis.")
+    parser.add_argument("--limit", type=int,
+                        help="Optional dialogue limit. Defaults to the entire selected split.")
     args = parser.parse_args()
+    if args.limit is not None and args.limit < 1:
+        parser.error("--limit must be positive")
 
-    asyncio.run(run_k_experiment(args.model, skip_bertscore=args.no_bertscore, resume=args.resume))
+    asyncio.run(run_k_experiment(
+        args.model,
+        skip_bertscore=args.no_bertscore,
+        resume=args.resume,
+        split=args.split,
+        limit=args.limit,
+    ))

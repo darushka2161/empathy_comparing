@@ -46,6 +46,10 @@ def compute_bertscore(hypotheses: list, references: list) -> dict:
         hypotheses,
         references,
         lang="en",
+        model_type="roberta-large",
+        num_layers=17,
+        idf=False,
+        rescale_with_baseline=False,
         verbose=False,
     )
     return {
