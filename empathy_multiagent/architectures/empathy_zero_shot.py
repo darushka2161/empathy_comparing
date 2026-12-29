@@ -1,8 +1,8 @@
 # architectures/empathy_zero_shot.py
-# Архитектура 0: ZeroShot (baseline)
+# Zero-shot baseline
 # Dialogue → [Listener] → Response
-# LLM-вызовов: 1
-# Системный промпт взят из EKTC/src/constants.py
+# One LLM call.
+# System prompt from EKTC/src/constants.py.
 
 SYSTEM_PROMPT = (
     "This is an empathetic dialogue task: The first worker (Speaker) is given an "

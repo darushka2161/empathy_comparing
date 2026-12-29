@@ -1,7 +1,7 @@
 # architectures/empathy_rag.py
-# Архитектура 4: EmpathyRAG (retrieval-augmented generation)
+# EmpathyRAG
 # Dialogue → [EmotionClassifier] → [Retriever] → [Analyzer] → [Generator]
-# LLM-вызовов: 3 (retriever без LLM — только векторный поиск)
+# Three LLM calls and a local vector search.
 
 import numpy as np
 from architectures.empathy_chain import EMOTION_SYSTEM
@@ -52,7 +52,7 @@ EXAMPLES of real empathetic Listener responses for similar situations:
 
 Now provide your response for the NEW dialogue below.
 Rules:
-- 1-3 sentences, natural and conversational
+- Maximum 15 words, natural and conversational
 - Recognize and acknowledge the Speaker's feelings genuinely
 - Follow the patterns above but do NOT copy examples verbatim
 - No emoji
@@ -93,7 +93,7 @@ def _format_examples_for_analysis(retrieved: list) -> str:
 
 
 class EmpathyRetriever:
-    """Векторный индекс по train-части ED, сгруппированный по эмоциям."""
+    """Index ED training examples by emotion."""
 
     def __init__(self, train_examples: list, model_name: str = "all-MiniLM-L6-v2"):
         from sentence_transformers import SentenceTransformer
@@ -121,16 +121,19 @@ class EmpathyRetriever:
             self.emotion_indices[emotion] = (index, examples)
 
     def retrieve(self, query_context: str, emotion: str, top_k: int = 3) -> list:
-        import faiss
-
         emotion = emotion.lower().strip()
         if emotion not in self.emotion_indices:
             return self._fallback_retrieve(query_context, top_k)
+        return self.search_shard(self.encode_query(query_context), emotion, top_k)
 
-        index, examples = self.emotion_indices[emotion]
-        query_emb = self.encoder.encode([query_context])
-        query_emb = np.array(query_emb, dtype="float32")
+    def encode_query(self, query_context):
+        import faiss
+        query_emb = np.array(self.encoder.encode([query_context]), dtype="float32")
         faiss.normalize_L2(query_emb)
+        return query_emb
+
+    def search_shard(self, query_emb, emotion, top_k):
+        index, examples = self.emotion_indices[emotion]
         scores, indices = index.search(query_emb, min(top_k, index.ntotal))
 
         results = []
@@ -216,7 +219,7 @@ async def empathy_rag(dialogue_context: str, llm, retriever: EmpathyRetriever, t
         emotion=predicted_emotion,
         top_k=top_k,
     )
-    # Дополняем до top_k если не нашли достаточно
+    # Pad the list if retrieval returned fewer than top_k examples.
     while len(retrieved) < top_k:
         retrieved.append({
             "context": "No similar example found",

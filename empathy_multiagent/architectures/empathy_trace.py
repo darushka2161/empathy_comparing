@@ -1,19 +1,19 @@
 # architectures/empathy_trace.py
-# Архитектура TRACE (Liu et al., 2025 — arXiv:2509.21849)
+# TRACE (Liu et al., arXiv:2509.21849)
 #
-# Pipeline (4 LLM-вызова + RAG):
+# Four LLM calls and retrieval
 #   Dialogue
-#     → [1. ASI — Affective State Identifier]     LLM-вызов 1  (Ekman emotion)
-#     → [2. CAE — Causal Analysis Engine]          LLM-вызов 2  (trigger + cause)
-#     → [3. SRP — Strategic Response Planner] + RAG  LLM-вызов 3  (ER / IP / EX)
-#     → [4. ERS — Empathetic Response Synthesizer] + RAG  LLM-вызов 4
+# → Affective State Identifier (Ekman emotion)
+# → Causal Analysis Engine (trigger and cause)
+# → Strategic Response Planner with retrieval (ER / IP / EX)
+# → Empathetic Response Synthesizer with retrieval
 #     → Response
 
 import numpy as np
 from architectures.empathy_rag import EmpathyRetriever
 
-# ── Маппинг 32 эмоций ED → 6 категорий Экмана ───────────────────────────────
-# Источник: оригинальный Agent1.py из репозитория TRACE
+# Map 32 ED labels to six Ekman categories.
+# Mapping from Agent1.py in TRACE.
 EKMAN_MAP: dict[str, str] = {
     "joyful":        "happiness", "excited":      "happiness", "proud":        "happiness",
     "grateful":      "happiness", "content":      "happiness", "impressed":    "happiness",
@@ -30,12 +30,12 @@ EKMAN_MAP: dict[str, str] = {
     "surprised":     "surprise",  "anticipating": "surprise",  "prepared":     "surprise",
 }
 
-# Обратный маппинг: Ekman-категория → список fine-grained эмоций ED
+# Map each Ekman category back to its ED labels.
 EKMAN_TO_FINE: dict[str, list[str]] = {}
 for fine, ekman in EKMAN_MAP.items():
     EKMAN_TO_FINE.setdefault(ekman, []).append(fine)
 
-# ── Промпт Агент 1: ASI ───────────────────────────────────────────────────────
+# Agent 1 prompt (ASI)
 _EMOTION_DEFINITIONS = "\n".join(
     f"- **{ekman.capitalize()}**: can represent finer emotions such as: {', '.join(fines)}."
     for ekman, fines in EKMAN_TO_FINE.items()
@@ -55,7 +55,7 @@ ASI_SYSTEM = (
     '"final_emotion": "happiness or sadness or anger or fear or disgust or surprise"}'
 )
 
-# ── Промпт Агент 2: CAE ───────────────────────────────────────────────────────
+# Agent 2 prompt (CAE)
 _CAUSE_TAXONOMY = [
     "Social Connection & Affection",
     "Conflict & Injustice",
@@ -83,7 +83,7 @@ CAE_SYSTEM = (
     f'"cause_category": "one of {_CAUSE_TAXONOMY}"}}'
 )
 
-# ── Промпт Агент 3: SRP ───────────────────────────────────────────────────────
+# Agent 3 prompt (SRP)
 _STRATEGY_DEFINITIONS = (
     "- ER (Emotional Reaction): Expressing your own emotions (warmth, compassion, concern) "
     "experienced after reading the seeker's situation. Establishes empathic rapport. "
@@ -115,7 +115,7 @@ SRP_SYSTEM = (
     '"chosen_strategy": "ER or IP or EX"}}'
 )
 
-# ── Промпт Агент 4: ERS ───────────────────────────────────────────────────────
+# Agent 4 prompt (ERS)
 ERS_SYSTEM = (
     "You are an expert and compassionate AI counselor. "
     "Your role is to synthesize a complete case file and generate a final nuanced empathetic response.\n\n"
@@ -147,34 +147,24 @@ ERS_SYSTEM = (
 
 def _retrieve_for_trace(retriever: EmpathyRetriever, dialogue_context: str,
                         ekman_emotion: str, top_k: int = 2) -> list:
-    """
-    Эмулирует оригинальный TRACE: ChromaDB фильтрует сразу весь Ekman-кластер
-    ({"emotion_id": ekman_emotion}), затем ранжирует по сходству.
-
-    Здесь индексы разбиты по fine-grained ED-эмоциям, поэтому:
-    - собираем кандидатов из ВСЕХ fine-grained индексов нужной Ekman-группы,
-    - объединяем в один пул и берём глобальный top-k по similarity.
-
-    Отличие от оригинала: embedding-модель all-MiniLM-L6-v2 вместо BAAI/bge-large-en-v1.5.
-    Для перехода на bge-large нужно перестроить индекс через build_index.py.
-    """
+    """Rank candidates across ED shards within the predicted Ekman category. TRACE filters its ChromaDB collection by category. This implementation uses FAISS with all-MiniLM-L6-v2. Switching to BAAI/bge-large-en-v1.5 requires rebuilding the index."""
     fine_emotions = EKMAN_TO_FINE.get(ekman_emotion, [])
 
-    # Собираем кандидатов из ВСЕХ fine-grained индексов этой Ekman-группы
+    # Collect candidates from every ED shard in this Ekman category.
     all_candidates = []
     for fine_em in fine_emotions:
         if fine_em not in retriever.emotion_indices:
             continue
-        # top_k*2 с запасом — после объединения останется лучший top_k
+        # Overfetch before merging the candidate lists.
         results = retriever.retrieve(dialogue_context, emotion=fine_em, top_k=top_k * 2)
         all_candidates.extend(results)
 
     if all_candidates:
-        # Глобальное ранжирование по similarity → top-k (как в оригинале)
+        # Rank the merged pool by similarity and keep the top k.
         all_candidates.sort(key=lambda x: -x.get("similarity", 0))
         return all_candidates[:top_k]
 
-    # Fallback: семантический поиск без фильтра по эмоции
+    # Fall back to semantic search across all categories.
     return retriever._fallback_retrieve(dialogue_context, top_k=top_k)
 
 
@@ -198,7 +188,7 @@ def _format_rag_examples(cases: list) -> str:
 # ── Main pipeline ─────────────────────────────────────────────────────────────
 
 async def empathy_trace(dialogue_context: str, llm, retriever: EmpathyRetriever) -> dict:
-    # ── Agent 1: ASI — Affective State Identifier (LLM-вызов 1) ──────────────
+    # Identify the affective state.
     emotion_data = await llm.generate_json(
         ASI_SYSTEM,
         f"Please classify the following conversation:\n\n\"{dialogue_context}\"",
@@ -208,11 +198,11 @@ async def empathy_trace(dialogue_context: str, llm, retriever: EmpathyRetriever)
     if isinstance(emotion_data, list):
         emotion_data = emotion_data[0] if emotion_data else {}
     ekman_emotion = emotion_data.get("final_emotion", "sadness").lower().strip()
-    # Нормализация — если вернул что-то неожиданное
+    # Normalize unexpected labels.
     if ekman_emotion not in EKMAN_TO_FINE:
         ekman_emotion = "sadness"
 
-    # ── Agent 2: CAE — Causal Analysis Engine (LLM-вызов 2) ──────────────────
+    # Identify the trigger and cause.
     cause_data = await llm.generate_json(
         CAE_SYSTEM,
         f"Dialogue:\n{dialogue_context}\n\nIdentified Emotion: {ekman_emotion}\n\nYour Analysis (JSON):",
@@ -226,11 +216,11 @@ async def empathy_trace(dialogue_context: str, llm, retriever: EmpathyRetriever)
     cause_summary = cause_data.get("global_cause_summary", "")
     cause_category = cause_data.get("cause_category", "")
 
-    # ── RAG retrieval (используется агентами 3 и 4) ───────────────────────────
+    # Share retrieved examples between agents 3 and 4.
     retrieved = _retrieve_for_trace(retriever, dialogue_context, ekman_emotion, top_k=2)
     rag_examples_str = _format_rag_examples(retrieved)
 
-    # ── Agent 3: SRP — Strategic Response Planner (LLM-вызов 3) ─────────────
+    # Plan the response strategy.
     strategy_data = await llm.generate_json(
         SRP_SYSTEM.format(rag_examples=rag_examples_str),
         (
@@ -252,7 +242,7 @@ async def empathy_trace(dialogue_context: str, llm, retriever: EmpathyRetriever)
     if chosen_strategy not in ("ER", "IP", "EX"):
         chosen_strategy = "ER"
 
-    # ── Agent 4: ERS — Empathetic Response Synthesizer (LLM-вызов 4) ─────────
+    # Generate the final response.
     response_data = await llm.generate_json(
         ERS_SYSTEM.format(rag_examples=rag_examples_str),
         (

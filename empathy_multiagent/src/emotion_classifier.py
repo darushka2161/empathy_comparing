@@ -1,7 +1,7 @@
 # src/emotion_classifier.py
-# Singleton-обёртка над DistilBERT для классификации эмоций.
-# Модель: bdotloh/distilbert-base-uncased-empathetic-dialogues-context
-# 32 класса EmpatheticDialogues, ~250 MB, ~5-10ms на CPU.
+# Load the DistilBERT emotion classifier once.
+# Model: bdotloh/distilbert-base-uncased-empathetic-dialogues-context
+# Predict one of 32 EmpatheticDialogues labels.
 
 _classifier = None
 
@@ -24,12 +24,12 @@ def get_classifier():
 
 
 def _extract_last_speaker_utterance(dialogue_context: str) -> str:
-    """Извлекает последнюю реплику Speaker из контекста диалога."""
+    """Extract the last speaker turn from the dialogue."""
     lines = dialogue_context.strip().split("\n")
     for line in reversed(lines):
         if line.strip().lower().startswith("speaker:"):
             return line.split(":", 1)[1].strip()
-    # Fallback: последняя непустая строка
+    # Fall back to the last nonempty line.
     for line in reversed(lines):
         if line.strip():
             return line.strip()
@@ -37,22 +37,12 @@ def _extract_last_speaker_utterance(dialogue_context: str) -> str:
 
 
 def classify_emotion(dialogue_context: str) -> dict:
-    """
-    Классифицирует эмоцию Speaker по последней его реплике в диалоге.
-
-    Returns:
-        {
-            "emotion": str,           # top-1 emotion label
-            "confidence": float,      # top-1 score
-            "top3": [(str, float)],   # top-3 (label, score)
-            "input_text": str,        # текст на вход классификатора
-        }
-    """
+    """Classify the last speaker turn and return its label, confidence, top three predictions and input text."""
     clf = get_classifier()
     text = _extract_last_speaker_utterance(dialogue_context)
 
     raw = clf(text)  # list of dicts [{"label": ..., "score": ...}, ...]
-    # pipeline с top_k и строковым вводом возвращает list of dicts
+    # With top_k and a string input, the pipeline returns a list of dictionaries.
     if isinstance(raw, list) and raw and isinstance(raw[0], list):
         raw = raw[0]
 

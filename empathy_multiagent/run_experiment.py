@@ -19,8 +19,6 @@ from architectures.empathy_zero_shot import empathy_zero_shot
 from architectures.empathy_few_shot import empathy_few_shot
 from architectures.empathy_ektc import empathy_ektc
 from architectures.empathy_chain import empathy_chain
-from architectures.empathy_debate import empathy_debate
-from architectures.empathy_loop import empathy_loop
 from architectures.empathy_rag import EmpathyRetriever, empathy_rag
 from architectures.empathy_mas_c import SELECTOR_VERSION, empathy_mas_c
 from architectures.empathy_trace import empathy_trace
@@ -28,11 +26,10 @@ from architectures.empathy_insideout import empathy_insideout
 from architectures.chain_of_empathy import chain_of_empathy
 from architectures.empathy_zero_shot_short import empathy_zero_shot_short
 from src.metrics import compute_all_metrics, compute_rag_metrics
-import numpy as np
 
 load_dotenv()
 
-# --- Retriever (строится один раз, кэшируется на диск) ---
+# Build the retriever once and cache it on disk.
 
 _retriever = None
 
@@ -55,9 +52,8 @@ def get_retriever(cache_dir: str = "retriever_cache") -> EmpathyRetriever:
 
 
 def compute_mas_c_metrics(results: list) -> dict:
-    """Специфичные метрики для EmpathyMAS-C v2."""
+    """Compute selection rates for Comfort and Explore."""
     comfort_wins, explore_wins = 0, 0
-    checker_empathy, checker_relevance, checker_naturalness = [], [], []
 
     for r in results:
         interm = r.get("intermediate", {})
@@ -68,20 +64,10 @@ def compute_mas_c_metrics(results: list) -> dict:
         elif sel_gen == "explore":
             explore_wins += 1
 
-        checker = interm.get("checker", {})
-        if isinstance(checker, dict) and "empathy" in checker:
-            checker_empathy.append(checker.get("empathy", 0))
-            checker_relevance.append(checker.get("relevance", 0))
-            checker_naturalness.append(checker.get("naturalness", 0))
-
     total_sel = (comfort_wins + explore_wins) or 1
     metrics = {}
     metrics["Comfort win rate (%)"] = round(comfort_wins / total_sel * 100, 1)
     metrics["Explore win rate (%)"] = round(explore_wins / total_sel * 100, 1)
-    if checker_empathy:
-        metrics["Avg checker empathy"] = round(float(np.mean(checker_empathy)), 2)
-        metrics["Avg checker relevance"] = round(float(np.mean(checker_relevance)), 2)
-        metrics["Avg checker naturalness"] = round(float(np.mean(checker_naturalness)), 2)
     return metrics
 
 
@@ -111,8 +97,6 @@ ARCHITECTURES = {
     "empathy_few_shot": empathy_few_shot,
     "empathy_ektc": empathy_ektc,
     "empathy_chain": empathy_chain,
-    "empathy_debate": empathy_debate,
-    "empathy_loop": empathy_loop,
     "empathy_rag": empathy_rag_wrapper,
     "empathy_mas_c": empathy_mas_c_wrapper,
     "empathy_trace": empathy_trace_wrapper,
@@ -122,10 +106,8 @@ ARCHITECTURES = {
 }
 
 
-
-
 async def run_single(example: dict, arch_fn, llm: LLMFactory):
-    """Запуск одного примера."""
+    """Generate one response and record latency."""
     start = time.time()
     result = await arch_fn(example["context"], llm)
     elapsed = (time.time() - start) * 1000
@@ -148,7 +130,7 @@ async def run_experiment(
     skip_bertscore: bool = False,
     top_k: int | None = None,
 ):
-    """Полный эксперимент: модель × архитектура."""
+    """Evaluate one architecture on one backbone."""
     if top_k is not None and (arch_name not in CONFIGURABLE_RETRIEVAL_ARCHITECTURES or top_k < 1):
         raise ValueError("top_k must be positive and is supported for empathy_rag and empathy_mas_c")
 
@@ -172,7 +154,7 @@ async def run_experiment(
         suffix += f"_{SELECTOR_VERSION}"
     out_path = out_dir / f"{model_key}_{arch_name}{suffix}.json"
 
-    # Загружаем уже обработанные примеры (resume после обрыва)
+    # Resume an interrupted run from its checkpoint.
     results = []
     done_ids: set = set()
     requested_ids = {example['conv_id'] for example in examples}
@@ -182,7 +164,7 @@ async def run_experiment(
                 existing = json.load(f)
             if existing.get("partial") and existing.get("run_settings", run_settings if effective_top_k is None else None) == run_settings:
                 all_prev = existing.get("results", [])
-                # Берём только успешные — ошибки будут ретраиться
+                # Retry failed examples and retain successful responses.
                 results = [r for r in all_prev if r["conv_id"] in requested_ids and not r.get("error")]
                 done_ids = {r["conv_id"] for r in results}
                 errors_prev = sum(1 for r in all_prev if r["conv_id"] in requested_ids and r.get("error"))
@@ -216,12 +198,12 @@ async def run_experiment(
                 "error": str(e),
                 "latency_ms": 0,
             })
-        # Сохраняем после каждого примера
+        # Checkpoint after every example.
         with open(out_path, "w", encoding="utf-8") as f:
             json.dump({"model": model_key, "architecture": arch_name,
                        "partial": True, "run_settings": run_settings, "results": results}, f, ensure_ascii=False)
 
-    # Метрики
+    # Compute metrics for generated replies.
     hypotheses = [r["generated_response"] for r in results if r.get("generated_response")]
     references = [r["gold_response"] for r in results if r.get("generated_response")]
 
@@ -235,14 +217,10 @@ async def run_experiment(
     gold_emotions = []
     for r in results:
         intermediate = r.get("intermediate", {})
-        # empathy_chain / empathy_loop / empathy_debate: emotion в intermediate
+        # Read the predicted emotion from the intermediate output.
         em = intermediate.get("emotion", {})
         if isinstance(em, dict) and "emotion" in em:
             predicted_emotions.append(em["emotion"])
-            gold_emotions.append(r["emotion"])
-        # empathy_mas_c v2: emotion на верхнем уровне intermediate
-        elif isinstance(intermediate.get("emotion"), dict) and "emotion" in intermediate.get("emotion", {}):
-            predicted_emotions.append(intermediate["emotion"]["emotion"])
             gold_emotions.append(r["emotion"])
 
     metrics = compute_all_metrics(

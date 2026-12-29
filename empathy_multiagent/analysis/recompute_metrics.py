@@ -1,10 +1,10 @@
 # recompute_metrics.py
-# Пересчитывает метрики из уже готовых outputs/*.json без повторного запуска архитектур.
+# Recompute metrics from outputs/*.json without running inference.
 #
-# Использование:
-#   python recompute_metrics.py                        # все файлы в outputs/
-#   python recompute_metrics.py --no-bertscore         # пропустить BERTScore
-#   python recompute_metrics.py --files outputs/gpt-4o-mini_empathy_chain.json
+# Usage from empathy_multiagent/
+# python analysis/recompute_metrics.py  # all result files
+# python analysis/recompute_metrics.py --no-bertscore  # skip BERTScore
+#   python analysis/recompute_metrics.py --files outputs/mistral-small-3.2_empathy_chain.json
 
 import os
 import sys

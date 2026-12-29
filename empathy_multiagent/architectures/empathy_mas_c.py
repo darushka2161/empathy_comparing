@@ -1,17 +1,18 @@
 # architectures/empathy_mas_c.py
-# Архитектура EmpathyMAS-C v2
+# EmpathyMAS
 #
-# Pipeline (5 LLM-вызовов, фиксировано):
+# Full pipeline with five LLM calls
 #   Dialogue
-#     → [1. Emotion Agent]       LLM-вызов 1
-#     → [2. FAISS Retriever]     локальный, ~5ms
-#     → [3. Planner Agent]       LLM-вызов 2
-#     → [4a. Gen-Comfort]        LLM-вызов 3 (параллельно с 4b)
-#     → [4b. Gen-Explore]        LLM-вызов 4 (параллельно с 4a)
-#     → [5. Selector Agent]      LLM-вызов 5
+# → Emotion classifier (call 1)
+# → Local FAISS retrieval
+# → Planner (call 2)
+# → Comfort generator (call 3, parallel with Explore)
+# → Explore generator (call 4, parallel with Comfort)
+# → Selector (call 5)
 #     → Response
 
 import asyncio
+from experiments.prompts import planner_prompt, generator_prompt
 from architectures.empathy_chain import EMOTION_SYSTEM
 
 _TASK_CONTEXT = (
@@ -50,9 +51,12 @@ COMFORT_SYSTEM = (
     "Points: {key_points}. Avoid: {avoid}\n\n"
     "REFERENCE EXAMPLES (match their style AND LENGTH):\n"
     "{response_examples}"
-    "CRITICAL LENGTH RULE: Your response must be 1-2 sentences, maximum 15 words. "
-    "The reference examples above are typically 8-15 words. Match their length. "
+    "CRITICAL LENGTH RULE: Your response must be 1-2 sentences. "
+    "Match the length of the reference examples above. "
     "Do NOT write long paragraphs.\n\n"
+    "Express empathy by acknowledging a specific detail of the speaker's experience. "
+    "Avoid generic validation statements that could apply to almost any situation. "
+    "Respond as a supportive friend in a natural conversation.\n\n"
     "Approach:\n"
     "  - Acknowledge the speaker's emotional state directly\n"
     "  - Show their feelings make sense\n"
@@ -71,9 +75,12 @@ EXPLORE_SYSTEM = (
     "Points: {key_points}. Avoid: {avoid}\n\n"
     "REFERENCE EXAMPLES (match their style AND LENGTH):\n"
     "{response_examples}"
-    "CRITICAL LENGTH RULE: Your response must be 1-2 sentences, maximum 15 words. "
-    "The reference examples above are typically 8-15 words. Match their length. "
+    "CRITICAL LENGTH RULE: Your response must be 1-2 sentences. "
+    "Match the length of the reference examples above. "
     "Do NOT write long paragraphs.\n\n"
+    "Express empathy by acknowledging a specific detail of the speaker's experience. "
+    "Avoid generic validation statements that could apply to almost any situation. "
+    "Respond as a supportive friend in a natural conversation.\n\n"
     "Approach:\n"
     "  - Brief emotion acknowledgment (one clause, not a full sentence)\n"
     "  - One thoughtful, specific follow-up question\n"
@@ -84,7 +91,7 @@ EXPLORE_SYSTEM = (
 )
 
 # ── Selector ──────────────────────────────────────────────────────────────────
-SELECTOR_VERSION = "select_and_refine_v1"
+SELECTOR_VERSION = "select_and_refine_specific_v1"
 SELECTOR_SYSTEM = (
     "You are choosing the better empathetic response for a conversation. "
     "The speaker is feeling {emotion}.\n\n"
@@ -102,6 +109,8 @@ SELECTOR_SYSTEM = (
     "grateful, impressed, content, anticipating) — "
     "exploration-focused responses usually work better.\n"
     "  - For ambiguous or mild emotions — pick the more natural one.\n\n"
+    "When both responses are appropriate, prefer the one that is more specific "
+    "to the speaker's situation and less formulaic.\n\n"
     "Use the stronger response as the base. Keep it verbatim if it works on its own. "
     "If the other response adds a specific acknowledgment or follow-up that fits the dialogue, "
     "incorporate it without changing the base response's intent. "
@@ -146,8 +155,9 @@ def _format_examples(retrieved: list) -> dict[str, str]:
 
 # ── Main pipeline ─────────────────────────────────────────────────────────────
 
-async def empathy_mas_c(dialogue_context: str, llm, retriever, top_k: int) -> dict:
-    # ── 1. Emotion Agent (LLM-вызов 1) ───────────────────────────────────────
+async def empathy_mas_c(dialogue_context: str, llm, retriever, top_k: int, *,
+                        examples=None, planner=True, selector=True) -> dict:
+    # Predict the speaker's emotion.
     emotion_data = await llm.generate_json(
         EMOTION_SYSTEM,
         f"Dialogue:\n{dialogue_context}",
@@ -155,21 +165,30 @@ async def empathy_mas_c(dialogue_context: str, llm, retriever, top_k: int) -> di
     )
     if isinstance(emotion_data, list):
         emotion_data = emotion_data[0] if emotion_data else {}
+    if examples is not None and not emotion_data.get("emotion"):
+        raise ValueError("Missing predicted emotion in controlled run")
     emotion = emotion_data.get("emotion", "sad")
 
-    # ── 2. Retriever (локальный) ──────────────────────────────────────────────
-    retrieved = retriever.retrieve(dialogue_context, emotion=emotion, top_k=top_k)
-    retrieved = _fill_retrieved(retrieved, emotion, top_k=top_k)
+    # Retrieve demonstrations locally.
+    if examples is None:
+        retrieved = retriever.retrieve(dialogue_context, emotion=emotion, top_k=top_k)
+        retrieved = _fill_retrieved(retrieved, emotion, top_k=top_k)
+    else:
+        retrieved = examples(emotion)
     ex = _format_examples(retrieved)
 
-    # ── 3. Planner (LLM-вызов 2) ─────────────────────────────────────────────
-    plan = await llm.generate_json(
-        PLANNER_SYSTEM.format(emotion=emotion, **ex),
-        f"Current dialogue:\n{dialogue_context}",
-        max_tokens=256,
-    )
-    if isinstance(plan, list):
-        plan = plan[0] if plan else {}
+    # Plan the response when planning is enabled.
+    if planner:
+        plan = await llm.generate_json(
+            planner_prompt(PLANNER_SYSTEM, retrieved).format(emotion=emotion, **ex),
+            f"Current dialogue:\n{dialogue_context}",
+            max_tokens=256,
+        )
+        if isinstance(plan, list):
+            plan = plan[0] if plan else {}
+
+    else:
+        plan = {}
 
     strategy = plan.get("strategy", "emotional_validation")
     tone = plan.get("tone", "warm")
@@ -183,36 +202,36 @@ async def empathy_mas_c(dialogue_context: str, llm, retriever, top_k: int) -> di
         **ex,
     )
 
-    # ── 4. Generators параллельно (LLM-вызовы 3 и 4) ─────────────────────────
-    response_comfort, response_explore = await asyncio.gather(
-        llm.generate(
-            COMFORT_SYSTEM.format(**generator_kwargs),
+    def generate_candidate(template):
+        return llm.generate(
+            generator_prompt(template, retrieved, planner).format(**generator_kwargs),
             f"Dialogue:\n{dialogue_context}",
             temperature=0.1,
             max_tokens=128,
-        ),
-        llm.generate(
-            EXPLORE_SYSTEM.format(**generator_kwargs),
-            f"Dialogue:\n{dialogue_context}",
-            temperature=0.1,
-            max_tokens=128,
-        ),
-    )
+        )
 
-    # ── 5. Selector (LLM-вызов 5) ─────────────────────────────────────────────
-    selector_data = await llm.generate_json(
-        SELECTOR_SYSTEM.format(
-            emotion=emotion,
-            response_a=response_comfort,
-            response_b=response_explore,
-        ),
-        f"Dialogue context:\n{dialogue_context}",
-        max_tokens=128,
-    )
-    if isinstance(selector_data, list):
-        selector_data = selector_data[0] if selector_data else {}
-    if not isinstance(selector_data, dict):
-        selector_data = {}
+    if selector:
+        response_comfort, response_explore = await asyncio.gather(
+            generate_candidate(COMFORT_SYSTEM), generate_candidate(EXPLORE_SYSTEM)
+        )
+        selector_data = await llm.generate_json(
+            SELECTOR_SYSTEM.format(
+                emotion=emotion,
+                response_a=response_comfort,
+                response_b=response_explore,
+            ),
+            f"Dialogue context:\n{dialogue_context}",
+            max_tokens=128,
+        )
+        if isinstance(selector_data, list):
+            selector_data = selector_data[0] if selector_data else {}
+        if not isinstance(selector_data, dict):
+            selector_data = {}
+
+    else:
+        response_comfort = await generate_candidate(COMFORT_SYSTEM)
+        response_explore = None
+        selector_data = {"selected": "A"}
 
     selected = selector_data.get("selected")
     selected_key = selected.strip().upper() if isinstance(selected, str) else None
@@ -234,7 +253,7 @@ async def empathy_mas_c(dialogue_context: str, llm, retriever, top_k: int) -> di
         "response_comfort": response_comfort,
         "response_explore": response_explore,
         "selector": selector_data,
-        "selector_version": SELECTOR_VERSION,
+        "selector_version": SELECTOR_VERSION if selector else None,
         "selector_refined": bool(refined) and refined != base_response.strip(),
         "selected_generator": selected_generator,
         "retrieved_examples": [
@@ -246,5 +265,5 @@ async def empathy_mas_c(dialogue_context: str, llm, retriever, top_k: int) -> di
             }
             for r in retrieved
         ],
-        "llm_calls": 5,
+        "llm_calls": 2 + int(planner) + 2 * int(selector),
     }

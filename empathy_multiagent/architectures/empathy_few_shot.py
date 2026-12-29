@@ -1,8 +1,8 @@
 # architectures/empathy_few_shot.py
-# Архитектура 5: FewShot
-# Dialogue → [Listener + K примеров из train] → Response
-# LLM-вызовов: 1
-# Примеры берутся случайно из train-сета, сгруппированы по эмоции
+# Few-shot baseline
+# Dialogue and k training examples → listener response
+# One LLM call.
+# The sampler supports optional emotion filtering.
 
 import random
 
@@ -29,7 +29,7 @@ Now respond to the following dialogue. Respond with ONLY the listener's reply te
 def _format_examples(examples: list) -> str:
     parts = []
     for i, ex in enumerate(examples, 1):
-        # Берём последние 3 реплики контекста чтобы не раздувать промпт
+        # Limit each demonstration to its last three turns.
         lines = ex["context"].strip().split("\n")
         short_ctx = "\n".join(lines[-3:]) if len(lines) > 3 else ex["context"]
         parts.append(
@@ -41,7 +41,7 @@ def _format_examples(examples: list) -> str:
 
 
 class FewShotSampler:
-    """Хранит train-примеры сгруппированными по эмоции для быстрой выборки."""
+    """Index training examples by emotion for sampling."""
 
     def __init__(self, train_examples: list, k: int = 3, seed: int = 42):
         self.k = k
@@ -53,14 +53,14 @@ class FewShotSampler:
             self.by_emotion.setdefault(em, []).append(ex)
 
     def sample(self, emotion: str = None) -> list:
-        """Возвращает k примеров: сначала по эмоции, иначе случайно."""
+        """Sample up to k examples, using the requested emotion when available."""
         emotion = (emotion or "").lower().strip()
         pool = self.by_emotion.get(emotion, self.all_examples)
         k = min(self.k, len(pool))
         return self.rng.sample(pool, k)
 
 
-# Глобальный сэмплер — инициализируется один раз при первом вызове
+# Initialize the sampler on first use.
 _sampler: FewShotSampler | None = None
 
 
@@ -78,7 +78,7 @@ def get_sampler(k: int = 3) -> FewShotSampler:
 async def empathy_few_shot(dialogue_context: str, llm, k: int = 3) -> dict:
     sampler = get_sampler(k=k)
 
-    # Нет эмоции на этапе выборки — берём случайные примеры
+    # Sample from the entire training split without an emotion filter.
     examples = sampler.sample(emotion=None)
 
     system = FEW_SHOT_TEMPLATE.format(

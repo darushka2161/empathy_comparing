@@ -1,10 +1,10 @@
 # config.py
 
 MODEL_REGISTRY = {
-    # === LOCAL VLLM (собственный сервер) ===
-    # Требует: pip install vllm
-    # Запуск сервера: python serve_local.py --model <key>
-    # Переменная окружения: LOCAL_API_KEY=EMPTY (любая строка)
+    # Local vLLM server
+    # Install with pip install vllm.
+    # Start with python serve_local.py --model <key>.
+    # Set LOCAL_API_KEY=EMPTY for local inference.
     "mistral-small-3.2": {
         "base_url": "http://localhost:8000/v1",
         "model": "mistralai/Mistral-Small-3.2-24B-Instruct-2506",
