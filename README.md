@@ -107,6 +107,8 @@ Available `serve_local.py` flags: `--port`, `--gpu-memory-utilization`, `--tenso
 | `qwen3-32b-local` | Qwen/Qwen3-32B | 32B |
 | `llama-3.1-8b-local` | meta-llama/Llama-3.1-8B-Instruct | 8B |
 
+The [DeepSeek-V3.1 judge](https://huggingface.co/deepseek-ai/DeepSeek-V3.1) runs separately from the generation models. See the [local evaluation instructions](empathy_multiagent/analysis/judge/README.md).
+
 To add a new model, add an entry to `MODEL_REGISTRY` in `src/config.py`.
 
 ---
@@ -132,6 +134,7 @@ sample IDs produced a published number.
 | Manuscript | Command group | Conditions |
 |---|---|---|
 | Tables 2–3 | `main`, single CLI | Eight ED systems. Use `--arch chain_of_empathy` for the extra CoE row. External scores come from the cited papers. |
+| Table 4 | [analysis.judge](empathy_multiagent/analysis/judge/README.md) | Blind DeepSeek Chat V3.1 ratings on 100 ED dialogues across five systems and three backbones |
 | Table 5 | `components` | A (full), D (no examples), no_planner, no_selector |
 | Table 6 | `abcd` (LLaMA, Qwen), `retrieval` (Mistral) | A/B/C/D plus one-call retrieval_generator on Mistral |
 | Table 7 | `length` | Full MAS, capped Zero-shot and capped Few-shot |

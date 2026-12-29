@@ -8,12 +8,13 @@ import os
 
 sys.path.insert(0, os.path.dirname(__file__))
 
-from src.config import MODEL_REGISTRY
+from src.config import JUDGE_MODEL, MODEL_REGISTRY
 
 LOCAL_MODELS = {
     k: v for k, v in MODEL_REGISTRY.items()
     if v.get("provider") == "local-vllm"
 }
+LOCAL_MODELS["deepseek-v3.1"] = JUDGE_MODEL
 
 
 def main():
