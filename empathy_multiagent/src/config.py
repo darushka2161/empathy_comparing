@@ -38,3 +38,10 @@ MODEL_REGISTRY = {
         "notes": "Локальный vLLM. Запуск: python serve_local.py --model llama-3.1-8b-local",
     }
 }
+
+# The evaluator has no retrieval depth and is excluded from generation suites.
+JUDGE_MODEL = {
+    "model": "deepseek-ai/DeepSeek-V3.1",
+    "base_url": "http://127.0.0.1:8000/v1",
+    "size": "671B",
+}
