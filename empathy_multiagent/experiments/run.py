@@ -20,7 +20,7 @@ def select_items(items, ids, limit, seed):
     return random.Random(seed).sample(items, limit) if limit else items
 
 
-async def run(args):
+async def run(args, *, client_factory=None, backend=None, stop_after=None, workers=1):
     from run_experiment import (
         ARCHITECTURES,
         SELECTOR_VERSION,
@@ -36,7 +36,7 @@ async def run(args):
     transfer = args.suite == "transfer"
     items = load_esconv() if transfer else prepare_examples("test")
     limit = args.limit
-    if limit is None and args.suite in ("components", "retrieval"):
+    if limit is None and args.suite in ("components", "retrieval", "abcd"):
         limit = 100
     items = select_items(items, args.ids, limit, args.seed)
     k = VALIDATION_TOP_K[args.model]
@@ -53,6 +53,8 @@ async def run(args):
         "selector": SELECTOR_VERSION,
         "ids": [x["conv_id"] for x in items],
     }
+    if backend:
+        metadata.update(backend)
     manifest = folder / "manifest.json"
     if manifest.exists() and json.loads(manifest.read_text()) != json.loads(
         json.dumps(metadata)
@@ -63,7 +65,7 @@ async def run(args):
     if args.prepare_only:
         return
 
-    llm = LLMFactory(args.model)
+    llm = (client_factory or LLMFactory)(args.model)
     llm.trace = []
     conditions = Conditions(
         names,
@@ -87,13 +89,15 @@ async def run(args):
 
         sampler = get_sampler()
         sampler.rng.seed(42)
-    for item in items:
+    async def process(item, llm):
         uid = item["conv_id"]
         for name, fn in conditions.functions(item, ARCHITECTURES, anchors):
             if (uid, name) in done:
                 if name == "empathy_few_shot":
                     sampler.sample()
                 continue
+            if hasattr(llm, "begin_response"):
+                llm.begin_response(uid, name)
             llm.trace.clear()
             row = await run_single(item, fn, llm)
             if not row["generated_response"].strip():
@@ -102,6 +106,8 @@ async def run(args):
             lengths = [len(d["gold_response"].split()) for d in demos]
             if name in ("A", "B", "C") and len(lengths) != k:
                 raise ValueError(f"Expected {k} demonstrations for {uid}/{name}")
+            if name == "C" and lengths != anchors[uid]:
+                raise ValueError(f"Unmatched demonstrations for {uid}")
             if name == "A":
                 anchors[uid] = lengths
             row.update(
@@ -113,6 +119,24 @@ async def run(args):
             )
             with paths[name].open("a") as out:
                 print(json.dumps(row, ensure_ascii=False), file=out)
+            done.add((uid, name))
+            print(f"{len(done)}/{len(items)*len(names)} {uid} {name}", flush=True)
+
+    pending = iter(items[:stop_after])
+
+    async def worker(client):
+        client.trace = []
+        try:
+            for item in pending:
+                await process(item, client)
+        finally:
+            if hasattr(client, "aclose"):
+                await client.aclose()
+
+    if workers > 1 and (args.suite not in ("abcd","retrieval") or not client_factory):
+        raise ValueError("Parallel execution requires a retrieval suite and separate clients")
+    clients = [llm] + [client_factory(args.model) for _ in range(workers - 1)]
+    await asyncio.gather(*(worker(c) for c in clients))
 
 
 if __name__ == "__main__":

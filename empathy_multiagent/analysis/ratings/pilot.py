@@ -5,14 +5,14 @@ import json
 from pathlib import Path
 
 from analysis.disagreements import reversals
-from analysis.ratings.io import load
+from analysis.ratings.io import load_pair
 from analysis.ratings.report import compare
 from src.esconv import load_esconv
 from src.metrics import bert_values
 
 
 def review(first, second, output):
-    a, b = load(first), load(second)
+    a, b = load_pair(first, second)
     report = compare(a, b)
     dataset = {r["conv_id"]: r for r in load_esconv()}
     runs, ratings = {}, {}
@@ -49,7 +49,7 @@ def review(first, second, output):
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("first", type=Path)
-    p.add_argument("second", type=Path)
+    p.add_argument("second", nargs="?", type=Path)
     p.add_argument("--out", type=Path, required=True)
     args = p.parse_args()
     review(args.first, args.second, args.out)

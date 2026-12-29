@@ -8,7 +8,7 @@ from .config import MODEL_REGISTRY
 
 
 class LLMFactory:
-    """Универсальная фабрика для работы с локальным vLLM-сервером (OpenAI-compatible API)."""
+    """Async client for a local OpenAI-compatible vLLM server."""
 
     def __init__(self, model_key: str, config: dict = None):
         self.cfg = (config or MODEL_REGISTRY)[model_key]
@@ -31,7 +31,7 @@ class LLMFactory:
         self._rate_lock = asyncio.Lock()
 
     async def _rate_limit(self):
-        """Простой rate limiter: не больше max_rpm запросов в минуту."""
+        """Space requests to respect the configured per-minute limit."""
         async with self._rate_lock:
             min_interval = 60.0 / self.max_rpm
             elapsed = asyncio.get_event_loop().time() - self._last_call_time
@@ -48,7 +48,7 @@ class LLMFactory:
         max_tokens: int = 256,
         retries: int = 3,
     ) -> str:
-        """Один вызов LLM. Возвращает текст ответа."""
+        """Generate a text response."""
         disable_thinking = self.cfg.get("disable_thinking", False)
         if disable_thinking:
             system_prompt = (
@@ -71,7 +71,7 @@ class LLMFactory:
                     max_tokens=effective_max_tokens,
                 )
                 if disable_thinking:
-                    # vLLM + Qwen3: отключаем thinking через chat_template_kwargs
+                    # Disable Qwen3 thinking through the vLLM chat template.
                     create_kwargs["extra_body"] = {
                         "chat_template_kwargs": {"enable_thinking": False}
                     }
@@ -82,7 +82,7 @@ class LLMFactory:
                         "usage": response.usage.model_dump() if response.usage else None,
                     })
                 text = response.choices[0].message.content.strip()
-                # Убираем блоки <think>...</think> (Qwen-3 и др.)
+                # Strip any completed reasoning block from the response.
                 if "<think>" in text and "</think>" in text:
                     text = text[text.rfind("</think>") + len("</think>"):].strip()
                 return text
@@ -102,7 +102,7 @@ class LLMFactory:
         max_tokens: int = 256,
         retries: int = 3,
     ) -> dict:
-        """Вызов LLM с ожиданием JSON-ответа. Автоматически парсит JSON, при ошибке — retry."""
+        """Parse a JSON response and retry malformed outputs."""
         sys_prompt = system_prompt
         for attempt in range(retries):
             text = await self.generate(

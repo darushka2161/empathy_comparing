@@ -1,23 +1,23 @@
-# Зависимости для локального развёртывания и статистического анализа
-# Установка: pip install -r requirements.txt
+# Local inference and statistical analysis
+# Install: pip install -r requirements.txt
 #
-# Для локального инференса через serve_local.py (требует GPU):
+# For local inference with serve_local.py on a GPU:
 # pip install vllm
 
-# --- LLM-клиент ---
+# --- LLM client ---
 openai==1.84.0
 python-dotenv==1.1.0
 
-# --- Датасет ---
+# --- Datasets ---
 datasets==2.19.1
 
-# --- Метрики ---
+# --- Metrics ---
 bert-score==0.3.13
 rouge_score==0.1.2
 nltk==3.9.4
 scikit-learn==1.8.0
 
-# --- RAG / эмбеддинги ---
+# --- RAG / embeddings ---
 sentence-transformers==5.3.0
 faiss-cpu==1.13.2
 transformers==5.8.0
@@ -25,11 +25,11 @@ tokenizers==0.22.2
 safetensors==0.7.0
 torch==2.10.0
 
-# --- Статистика ---
+# --- Statistics ---
 scipy==1.17.1
 numpy==2.2.6
 pandas==3.0.1
 
-# --- Утилиты ---
+# --- Utilities ---
 tqdm==4.67.3
 openpyxl==3.1.5

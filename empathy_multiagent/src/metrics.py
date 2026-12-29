@@ -38,7 +38,7 @@ def compute_rouge(hypotheses: list, references: list) -> dict:
     }
 
 
-# --- BERTScore (не умножаем на 100) ---
+# Raw BERTScore values
 
 def bert_values(hypotheses, references):
     from bert_score import score as bscore
@@ -63,7 +63,7 @@ def compute_bertscore(hypotheses: list, references: list) -> dict:
     }
 
 
-# --- Distinct-1/2 (×100 для сопоставимости с лидербордом) ---
+# Corpus Distinct-1 and Distinct-2 as percentages
 
 def compute_distinct(hypotheses: list) -> dict:
     from nltk.tokenize import word_tokenize
@@ -94,14 +94,14 @@ def compute_accuracy(predicted: list, gold: list) -> dict:
     return {"Accuracy (%)": round(accuracy_score(gold_clean, pred) * 100, 2)}
 
 
-# --- Средняя длина ---
+# Mean response length in words
 
 def compute_avg_length(hypotheses: list) -> dict:
     lengths = [len(h.split()) for h in hypotheses]
     return {"AvgLen": round(np.mean(lengths), 1)}
 
 
-# --- Cost (кол-во вызовов) ---
+# LLM call counts
 
 def compute_cost(results: list) -> dict:
     calls = [r.get("llm_calls", 1) for r in results]
@@ -111,7 +111,7 @@ def compute_cost(results: list) -> dict:
     }
 
 
-# --- RAG-специфичные метрики ---
+# Retrieval metrics
 
 def compute_rag_metrics(results: list) -> dict:
     from nltk.translate.bleu_score import sentence_bleu, SmoothingFunction
@@ -141,7 +141,7 @@ def compute_rag_metrics(results: list) -> dict:
     }
 
 
-# --- Собрать все метрики разом ---
+# Aggregate metrics
 
 def compute_all_metrics(
     hypotheses: list,
@@ -151,7 +151,7 @@ def compute_all_metrics(
     results: list = None,
     skip_bertscore: bool = False,
 ) -> dict:
-    """Считает все метрики и возвращает единый dict."""
+    """Return all requested metrics in one dictionary."""
     metrics = {}
     metrics.update(compute_bleu(hypotheses, references))
     metrics.update(compute_rouge(hypotheses, references))

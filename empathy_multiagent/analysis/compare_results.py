@@ -1,5 +1,5 @@
 # analysis/compare_results.py
-# Сводная таблица и графики по всем результатам из outputs/
+# Summarize and plot saved results from outputs/.
 
 import json
 from pathlib import Path
@@ -9,7 +9,7 @@ import numpy as np
 
 _ROOT = Path(__file__).resolve().parents[1]
 
-# Фиксированный набор столбцов для таблицы, CSV и графиков
+# Use the same columns for terminal output, CSV and plots.
 TABLE_COLS = [
     "file", "model", "architecture",
     "BLEU-1", "BLEU-2", "BLEU-3", "BLEU-4",
@@ -31,7 +31,7 @@ PLOT_METRICS = [
 
 
 def load_all_results(outputs_dir: str = None) -> list[dict]:
-    """Загружает все JSON-файлы из outputs/."""
+    """Load JSON results from outputs/."""
     if outputs_dir is None:
         outputs_dir = _ROOT / "outputs"
     results = []
@@ -49,7 +49,7 @@ def load_all_results(outputs_dir: str = None) -> list[dict]:
 
 
 def print_table(rows: list[dict]):
-    """Выводит сводную таблицу в консоль."""
+    """Print the summary table."""
     if not rows:
         print("No results found in outputs/")
         return
@@ -67,7 +67,7 @@ def print_table(rows: list[dict]):
 
 
 def save_csv(rows: list[dict], out_path: str = None):
-    """Сохраняет таблицу в CSV."""
+    """Write the summary to CSV."""
     if not rows:
         return
     if out_path is None:
@@ -82,7 +82,7 @@ def save_csv(rows: list[dict], out_path: str = None):
 
 
 def plot_metrics(rows: list[dict], metrics: list[str] = None):
-    """Один subplot на метрику, по оси X — модель+архитектура."""
+    """Plot each metric by model and architecture."""
     try:
         import matplotlib.pyplot as plt
     except ImportError:
@@ -95,7 +95,7 @@ def plot_metrics(rows: list[dict], metrics: list[str] = None):
     if metrics is None:
         metrics = PLOT_METRICS
 
-    # Фильтруем метрики, для которых есть хоть одно ненулевое значение
+    # Keep metrics with at least one nonzero value.
     metrics = [m for m in metrics if any(r.get(m) for r in rows)]
     if not metrics:
         return
@@ -103,13 +103,13 @@ def plot_metrics(rows: list[dict], metrics: list[str] = None):
     labels = [f"{r['model']}\n{r['architecture']}" for r in rows]
     x = np.arange(len(labels))
 
-    # Цвет по архитектуре
+    # Assign one color per architecture.
     arch_list = list(dict.fromkeys(r["architecture"] for r in rows))
     palette = plt.cm.Set2.colors
     arch_colors = {a: palette[i % len(palette)] for i, a in enumerate(arch_list)}
     colors = [arch_colors[r["architecture"]] for r in rows]
 
-    # BERTScore метрики — ось Y от 0.8, остальные от 0
+    # Start BERTScore axes at 0.8 and other axes at zero.
     BERTSCORE_METRICS = {"BERTScore-P", "BERTScore-R", "BERTScore-F"}
     BERTSCORE_YMIN = 0.8
 

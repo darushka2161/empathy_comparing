@@ -1,8 +1,8 @@
 # architectures/chain_of_empathy.py
-# Архитектура: Chain-of-Empathy (CoE) — CBT variant
+# Chain-of-Empathy (CoE), CBT variant
 # Based on Lee et al. (2024) arXiv:2311.04915
 # Dialogue → [CoE Reasoning → Response] → Response
-# LLM-вызовов: 1
+# One LLM call.
 
 SYSTEM_PROMPT = (
     "This is an empathetic dialogue task: The first worker (Speaker) is given an "
@@ -36,7 +36,7 @@ async def chain_of_empathy(dialogue_context: str, llm) -> dict:
         temperature=0.1,
     )
 
-    # Извлекаем только финальный ответ после "Response:"
+    # Extract the final reply after "Response:".
     if "Response:" in raw:
         response = raw.split("Response:")[-1].strip()
     else:

@@ -1,13 +1,13 @@
 # src/fixed_few_shot.py
-# 5 фиксированных few-shot примеров из ED train для использования
-# в финальных генераторах empathy_chain, empathy_debate, empathy_loop.
+# Five fixed examples from the ED training split
+# used by the EmpathyChain response generator.
 #
-# Состав: 1 позитивная эмоция, 1 нейтральная, 3 негативных.
-# Выбираются один раз при первом вызове get_few_shot_block(), seed=42.
+# Use one positive, one neutral and three negative examples.
+# Select once on the first get_few_shot_block() call with seed 42.
 
 import random
 
-# Валентность эмоций из EmpatheticDialogues
+# Emotion valence groups for EmpatheticDialogues
 _POSITIVE = {
     "excited", "proud", "grateful", "hopeful", "confident", "joyful",
     "trusting", "faithful", "prepared", "anticipating", "content",
@@ -24,10 +24,7 @@ _NEGATIVE = {
 
 
 def _pick_examples(train_examples: list, seed: int = 42) -> list:
-    """
-    Выбирает 5 примеров: 1 positive, 1 neutral, 3 negative.
-    Возвращает список dict с полями: emotion, valence, context, gold_response.
-    """
+    """Select one positive, one neutral and three negative training examples."""
     rng = random.Random(seed)
 
     by_valence: dict = {"positive": [], "neutral": [], "negative": []}
@@ -59,7 +56,7 @@ def _pick_examples(train_examples: list, seed: int = 42) -> list:
 def _format_examples(examples: list) -> str:
     parts = []
     for i, ex in enumerate(examples, 1):
-        # Берём последние 3 реплики контекста чтобы не раздувать промпт
+        # Limit each demonstration to the last three turns.
         lines = ex["context"].strip().split("\n")
         short_ctx = "\n".join(lines[-3:]) if len(lines) > 3 else ex["context"]
         parts.append(
@@ -70,16 +67,13 @@ def _format_examples(examples: list) -> str:
     return "\n\n".join(parts)
 
 
-# Кэш: инициализируется один раз
+# Initialize the cache once.
 _few_shot_block: str | None = None
 _raw_examples: list | None = None
 
 
 def get_few_shot_block() -> str:
-    """
-    Возвращает отформатированный блок few-shot примеров.
-    Загружает train-сет при первом вызове.
-    """
+    """Return the formatted examples, loading the training data on first use."""
     global _few_shot_block, _raw_examples
     if _few_shot_block is not None:
         return _few_shot_block
@@ -100,7 +94,7 @@ def get_few_shot_block() -> str:
 
 
 def get_raw_examples() -> list:
-    """Возвращает список выбранных примеров (для логирования)."""
+    """Return the selected examples for logging."""
     if _raw_examples is None:
         get_few_shot_block()
     return _raw_examples

@@ -16,7 +16,7 @@ def generator_prompt(template, examples, plan):
             "REFERENCE EXAMPLES (match their style AND LENGTH):\n{response_examples}",
             "",
         ).replace(
-            "The reference examples above are typically 8-15 words. Match their length. ",
+            "Match the length of the reference examples above. ",
             "",
         )
     if not plan:

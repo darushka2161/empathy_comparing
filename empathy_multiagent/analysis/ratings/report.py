@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 from statistics import mean, pvariance
 
-from analysis.ratings.io import CRITERIA, load
+from analysis.ratings.io import CRITERIA, load_pair
 
 
 def quadratic_kappa(a, b):
@@ -42,6 +42,6 @@ def compare(a, b):
 if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("first", type=Path)
-    p.add_argument("second", type=Path)
+    p.add_argument("second", nargs="?", type=Path)
     args = p.parse_args()
-    print(json.dumps(compare(load(args.first), load(args.second)), indent=2))
+    print(json.dumps(compare(*load_pair(args.first, args.second)), indent=2))

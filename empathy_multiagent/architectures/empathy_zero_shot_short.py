@@ -1,7 +1,7 @@
 # architectures/empathy_zero_shot_short.py
-# Архитектура: ZeroShot с ограничением длины (≤15 слов)
-# Соответствует среднему стилю ответов в датасете EmpatheticDialogues
-# LLM-вызовов: 1
+# Zero-shot baseline with a 15-word prompt limit.
+# The length instruction targets the short reply style of ED.
+# One LLM call.
 
 SYSTEM_PROMPT = (
     "This is an empathetic dialogue task: The first worker (Speaker) is given an "

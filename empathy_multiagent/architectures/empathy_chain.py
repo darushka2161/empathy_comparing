@@ -1,9 +1,9 @@
 # architectures/empathy_chain.py
-# Архитектура 1: EmpathyChain (каскадная цепочка)
+# EmpathyChain sequential pipeline
 # Dialogue → [Emotion] → [Cause] → [Strategy] → [Generate] → Response
-# LLM-вызовов на 1 ответ: 4
+# Four LLM calls per reply.
 
-# Базовый фрейминг задачи из EKTC — используется во всех агентах цепочки
+# All agents share the task description adapted from EKTC.
 _TASK_CONTEXT = (
     "This is an empathetic dialogue task. The first worker (Speaker) is given an "
     "emotion label and writes their own description of a situation when they felt "
