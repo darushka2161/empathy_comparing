@@ -1,26 +1,26 @@
 # architectures/empathy_ektc.py
-# Архитектура: EmpathyEKTC
+# EmpathyEKTC
 # Paper: "TOOL-ED: Enhancing Empathetic Response Generation with
 #         the Tool Calling Capability of LLM" (COLING 2025)
 #
 # Pipeline: [Annotator LLM] → [COMET seq2seq] → [Reflector LLM] → [Generator LLM]
-# LLM-вызовов: 2 (use_tool=False) или 3 (use_tool=True)
-# COMET:  comet-atomic-2020-bart  — отдельная Seq2Seq-модель, не LLM
+# Two LLM calls without the tool, three with it.
+# COMET runs separately as a sequence-to-sequence model.
 
 import asyncio
 import nltk
 import torch
 from transformers import AutoModelForSeq2SeqLM, AutoTokenizer
 
-# ── Конфигурация COMET ────────────────────────────────────────────────────────
-# HuggingFace model ID для COMET-ATOMIC-2020-BART.
-# Альтернатива: укажи локальный путь к папке с весами.
+# COMET configuration
+# Hugging Face model ID for COMET-ATOMIC-2020-BART.
+# A local checkpoint directory also works.
 COMET_MODEL_PATH = "mismayil/comet-bart-ai2"
 
 _RELATIONS  = ["xIntent", "xNeed", "xWant", "xEffect", "xReact"]
 _REL_LABELS = ["x_intent", "x_need",  "x_want",  "x_effect", "x_react"]
 
-# Нормализация сокращений перед подачей в COMET (из оригинального app_comet.py)
+# Expand contractions before COMET inference as in app_comet.py.
 _CONTRACTIONS = {
     "it's": "it is", "don't": "do not", "doesn't": "does not",
     "didn't": "did not", "you'd": "you would", "you're": "you are",
@@ -36,7 +36,7 @@ _comet_instance = None  # lazy singleton
 
 
 def _preprocess(text: str) -> str:
-    """Lowercase + expand contractions + word-tokenize (как в оригинале)."""
+    """Lowercase, expand contractions and tokenize the input."""
     text = text.lower()
     for k, v in _CONTRACTIONS.items():
         text = text.replace(k, v)
@@ -44,7 +44,7 @@ def _preprocess(text: str) -> str:
 
 
 class _CometModel:
-    """COMET-ATOMIC-2020-BART: seq2seq-модель для commonsense-инференса."""
+    """Generate commonsense inferences with COMET-ATOMIC-2020-BART."""
 
     def __init__(self, model_path: str):
         device_str = "cuda" if torch.cuda.is_available() else "cpu"
@@ -58,12 +58,12 @@ class _CometModel:
         print("[COMET] Ready.")
 
     def _query(self, input_event: str, relation: str) -> list:
-        """Запрос одного отношения. Возвращает 5 beam-гипотез."""
+        """Return five beam hypotheses for one relation."""
         query = f"{input_event} {relation} [GEN]"
         enc = self.tokenizer(
             query, return_tensors="pt", truncation=True, padding="max_length"
         ).to(self.device)
-        # убираем padding-столбцы (как в оригинальном comet.py)
+        # Remove padding columns as in comet.py.
         keep = enc["input_ids"].ne(self.tokenizer.pad_token_id).any(dim=0)
         with torch.no_grad():
             out = self.model.generate(
@@ -75,14 +75,14 @@ class _CometModel:
         preds = self.tokenizer.batch_decode(
             out, skip_special_tokens=True, clean_up_tokenization_spaces=False
         )
-        # нормализуем выходы так же как оригинал (lower + word_tokenize + join)
+        # Normalize generated text using the same tokenization as the original.
         return [
             " ".join(nltk.word_tokenize(p.lower()))
             for p in preds if p.strip()
         ]
 
     def get_knowledge(self, dialogue_context: str) -> dict:
-        """Возвращает {xIntent: [...], xNeed: [...], ...} — 5 значений на отношение."""
+        """Return five predictions for each COMET relation."""
         event = _preprocess(dialogue_context)
         return {rel: self._query(event, rel) for rel in _RELATIONS}
 
@@ -94,7 +94,7 @@ def _get_comet() -> _CometModel:
     return _comet_instance
 
 
-# ── Промпты (из оригинальных constants.py и evaluation_knowledge.py) ──────────
+# Prompts adapted from constants.py and evaluation_knowledge.py.
 
 _SYSTEM_PROMPT = (
     "This is an empathetic dialogue task: The first worker (Speaker) is given an "
@@ -105,7 +105,7 @@ _SYSTEM_PROMPT = (
     "much as possible. You only need to provide the next round of response of Listener."
 )
 
-# Описания отношений из оригинального evaluation_knowledge.py
+# Relation descriptions from evaluation_knowledge.py.
 _RELATION_DESCRIPTIONS = (
     "xIntent represents their intent before the event.\n"
     "xNeed represents what they need in order for the event to happen.\n"
@@ -114,7 +114,7 @@ _RELATION_DESCRIPTIONS = (
     "xReact represents their reaction to the event."
 )
 
-# Преамбула перед знанием из оригинального evaluation_knowledge.py
+# Knowledge preamble from evaluation_knowledge.py.
 _KNOWLEDGE_ORIGIN = (
     "Don't rush to reply, I can provide the following additional knowledge to help "
     "you provide a better reply. The following are the definitions of the five "
@@ -165,7 +165,7 @@ GENERATOR_NO_KNOWLEDGE = (
     "Respond with ONLY the Listener's response text."
 )
 
-# Шаблон Generator со знанием воспроизводит формат из evaluation_knowledge.py:
+# The generator uses the knowledge format from evaluation_knowledge.py.
 # content + knowledge_origin + descriptions + relation_content
 GENERATOR_WITH_KNOWLEDGE = (
     _SYSTEM_PROMPT + "\n\n"
@@ -177,7 +177,7 @@ GENERATOR_WITH_KNOWLEDGE = (
 
 
 def _build_knowledge_block(knowledge: dict) -> str:
-    """Форматирует знание в точности как в оригинале (app_comet.py, evaluation_knowledge.py)."""
+    """Format the knowledge block as in app_comet.py."""
     rel_lines = ""
     for rel, label in zip(_RELATIONS, _REL_LABELS):
         rel_lines += f"{label}: {knowledge.get(rel, [])}\n"
@@ -187,7 +187,7 @@ def _build_knowledge_block(knowledge: dict) -> str:
 async def empathy_ektc(dialogue_context: str, llm) -> dict:
     llm_calls = 0
 
-    # ── Шаг 1: Annotator — нужно ли звать COMET? ─────────────────────────────
+    # The annotator decides whether to query COMET.
     annotator_data = await llm.generate_json(
         ANNOTATOR_SYSTEM,
         f"Dialogue:\n{dialogue_context}",
@@ -201,15 +201,15 @@ async def empathy_ektc(dialogue_context: str, llm) -> dict:
     use_knowledge = False
 
     if use_tool:
-        # ── Шаг 2: COMET — commonsense-инференс (не LLM!) ────────────────────
-        # run_in_executor чтобы не блокировать event loop
+        # Run local COMET inference.
+        # Keep the event loop responsive during inference.
         loop = asyncio.get_event_loop()
         comet = _get_comet()
         knowledge_data = await loop.run_in_executor(
             None, comet.get_knowledge, dialogue_context
         )
 
-        # ── Шаг 3: Reflector — проверяем консистентность ─────────────────────
+        # The reflector checks consistency.
         knowledge_str = _build_knowledge_block(knowledge_data)
         reflector_data = await llm.generate_json(
             REFLECTOR_SYSTEM.format(knowledge=knowledge_str),
@@ -219,7 +219,7 @@ async def empathy_ektc(dialogue_context: str, llm) -> dict:
         llm_calls += 1
         use_knowledge = reflector_data.get("use_knowledge", False)
 
-    # ── Шаг 4: Generator ─────────────────────────────────────────────────────
+    # Generate the reply.
     if use_knowledge:
         system = GENERATOR_WITH_KNOWLEDGE.format(
             knowledge_block=_build_knowledge_block(knowledge_data)

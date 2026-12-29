@@ -17,6 +17,7 @@ TRANSFER = (
     "empathy_few_shot",
 )
 SUITES = {
+    "abcd": ("A", "B", "C", "D"),
     "main": (*TRANSFER, "empathy_ektc"),
     "transfer": TRANSFER,
     "components": ("A", "D", "no_planner", "no_selector"),

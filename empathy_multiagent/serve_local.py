@@ -1,19 +1,5 @@
 #!/usr/bin/env python3
-"""
-Скрипт для запуска локального vLLM-сервера с OpenAI-совместимым API.
-
-Использование:
-    python serve_local.py --model mistral-small-3.2
-    python serve_local.py --model qwen3-32b-local --tensor-parallel-size 2
-    python serve_local.py --model llama-3.1-8b-local --port 8001 --max-model-len 4096
-
-После запуска сервера запускай эксперименты как обычно:
-    python run_experiment.py --model mistral-small-3.2 --arch empathy_chain --limit 50
-
-Требования:
-    pip install vllm
-    Добавить в .env: LOCAL_API_KEY=EMPTY
-"""
+"""Start a local OpenAI-compatible vLLM server. Run python serve_local.py --model mistral-small-3.2 and set LOCAL_API_KEY=EMPTY in .env for the client."""
 
 import argparse
 import subprocess
@@ -78,12 +64,12 @@ def main():
     cmd = [
         sys.executable, "-m", "vllm.entrypoints.openai.api_server",
         "--model", hf_model,
-        "--served-model-name", hf_model,  # имя модели в API-запросах должно совпадать с cfg["model"]
+        "--served-model-name", hf_model,  # Use the same model name in requests and server configuration.
         "--port", str(port),
         "--gpu-memory-utilization", str(args.gpu_memory_utilization),
         "--tensor-parallel-size", str(args.tensor_parallel_size),
         "--dtype", args.dtype,
-        "--trust-remote-code",  # нужно для Qwen и других кастомных архитектур
+        "--trust-remote-code",  # Allow model-specific code for Qwen and other custom architectures.
     ]
 
     max_len = args.max_model_len or cfg.get("max_model_len")

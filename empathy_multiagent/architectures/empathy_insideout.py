@@ -1,12 +1,12 @@
 # architectures/empathy_insideout.py
 # InsideOut architecture (Setting 1, emotion_reconcile-langchain_dev, ACL 2024)
 #
-# Pipeline (6 LLM-вызовов):
+# Pipeline with six LLM calls
 #   Dialogue
-#     → [1-4. Emotion Agents] параллельно: happiness, anger, sadness, fear
-#            каждый оценивает эмоцию первого говорящего со своей перспективы
-#     → [5. Aggregator] объединяет 4 оценки в итоговый тег
-#     → [6. Responder] генерирует эмпатичный ответ с учётом эмоции
+# Four agents run in parallel for happiness, anger, sadness and fear.
+# Each assesses the first speaker from its own perspective.
+# The aggregator combines the four assessments into one label.
+# The responder uses the label to generate a reply.
 #     → Response
 
 import asyncio

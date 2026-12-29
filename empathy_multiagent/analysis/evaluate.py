@@ -10,6 +10,7 @@ from analysis.paired import bh, paired
 from src.metrics import bert_values, compute_all_metrics
 
 CONTRASTS = {
+    "abcd": [("A", "B"), ("A", "C"), ("A", "D")],
     "components": [("A", x) for x in ("D", "no_planner", "no_selector")],
     "retrieval": [
         ("A", "B"),

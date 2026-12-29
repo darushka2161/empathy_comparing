@@ -1,7 +1,7 @@
 # architectures/empathy_rag.py
-# Архитектура 4: EmpathyRAG (retrieval-augmented generation)
+# EmpathyRAG
 # Dialogue → [EmotionClassifier] → [Retriever] → [Analyzer] → [Generator]
-# LLM-вызовов: 3 (retriever без LLM — только векторный поиск)
+# Three LLM calls and a local vector search.
 
 import numpy as np
 from architectures.empathy_chain import EMOTION_SYSTEM
@@ -93,7 +93,7 @@ def _format_examples_for_analysis(retrieved: list) -> str:
 
 
 class EmpathyRetriever:
-    """Векторный индекс по train-части ED, сгруппированный по эмоциям."""
+    """Index ED training examples by emotion."""
 
     def __init__(self, train_examples: list, model_name: str = "all-MiniLM-L6-v2"):
         from sentence_transformers import SentenceTransformer
@@ -219,7 +219,7 @@ async def empathy_rag(dialogue_context: str, llm, retriever: EmpathyRetriever, t
         emotion=predicted_emotion,
         top_k=top_k,
     )
-    # Дополняем до top_k если не нашли достаточно
+    # Pad the list if retrieval returned fewer than top_k examples.
     while len(retrieved) < top_k:
         retrieved.append({
             "context": "No similar example found",

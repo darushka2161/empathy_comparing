@@ -1,30 +1,18 @@
 # load_dataset.py
-# Загрузка и парсинг EmpatheticDialogues test split.
-# Запуск для проверки: python load_dataset.py
+# Load and parse EmpatheticDialogues.
+# Run python src/load_dataset.py to inspect the test split.
 #
-# Требует: pip install datasets==2.19.1
+# Requires datasets==2.19.1.
 
 from datasets import load_dataset
 
 
 def prepare_examples(split: str = "test", limit: int = None) -> list[dict]:
-    """
-    Загружает ED и строит список примеров для экспериментов.
-
-    Каждый пример:
-      conv_id       — идентификатор диалога
-      emotion       — эмоциональная метка
-      context       — диалог до последней реплики listener
-      gold_response — последняя реплика listener (золотой ответ)
-
-    Args:
-        split: "test", "train" или "valid"
-        limit: сколько примеров вернуть (None = все)
-    """
+    """Load train, valid or test dialogues up to the optional limit. Each example contains conv_id, emotion, preceding context and the final listener turn as gold_response."""
     print(f"Loading EmpatheticDialogues ({split} split)...")
     ds = load_dataset("empathetic_dialogues", split=split)
 
-    # Группируем по conv_id
+    # Group turns by conversation ID.
     conversations: dict = {}
     for row in ds:
         cid = row["conv_id"]
@@ -38,7 +26,7 @@ def prepare_examples(split: str = "test", limit: int = None) -> list[dict]:
             "text": row["utterance"].replace("_comma_", ","),
         })
 
-    # Listener = чётный utterance_idx (2, 4, 6...), Speaker = нечётный (1, 3, 5...)
+    # Even turn indices belong to the listener and odd indices to the speaker.
     examples = []
     for cid, conv in conversations.items():
         utts = sorted(conv["utterances"], key=lambda x: x["idx"])
@@ -81,12 +69,12 @@ if __name__ == "__main__":
     for k, v in row0.items():
         print(f"  {k}: {repr(v)}")
 
-    # Уникальные conv_id
+    # Count unique conversation IDs.
     conv_ids = set(r["conv_id"] for r in ds)
     print(f"\nУникальных conv_id : {len(conv_ids)}")
     print(f"Примеры conv_id    : {list(conv_ids)[:5]}")
 
-    # Значения speaker_idx
+    # Inspect speaker indices.
     speaker_vals = set(r["speaker_idx"] for r in ds)
     print(f"\nЗначения speaker_idx : {speaker_vals}")
 

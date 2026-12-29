@@ -1,6 +1,6 @@
 # build_index.py
-# Скрипт построения FAISS-индекса для EmpathyMAS-C (и empathy_rag).
-# Запускать один раз перед первым использованием EmpathyMAS-C.
+# Build the FAISS index for EmpathyMAS, EmpathyRAG and TRACE.
+# Run once before the first retrieval experiment.
 #
 # Usage: python build_index.py [--cache-dir retriever_cache]
 
